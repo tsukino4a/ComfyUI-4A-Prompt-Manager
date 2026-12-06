@@ -7,9 +7,18 @@ Companion NovelAI generation plugin: [ComfyUI-4A-NovelAI](https://github.com/tsu
 Chinese video guide (Bilibili): https://www.bilibili.com/video/BV1DWKv6NE6t  
 Update #1 (Bilibili): https://www.bilibili.com/video/BV1Ccg86nErh
 
-Folder-backed prompt library and scheduler for ComfyUI: browse/edit wildcards and JSON cards (LoRAs + sparse generation settings), assemble multi-track prompts, auto-apply settings on Wildcard batch runs, reuse image metadata, and save generations with portable parameters.
+Folder-backed prompt library, virtual wildcard collections, multi-track scheduler, metadata reuse, and portable image saver for ComfyUI: browse/edit JSON cards (with LoRAs, sparse generation settings, and native NAI fields) and TXT wildcards, assemble multi-track nested wildcards, auto-apply models/LoRAs/parameters on batch runs, reuse image or card metadata in one drop, and save generations with portable parameters.
 
-**Current release: 1.6.0**
+## What's new
+
+**Current release: 1.7.0**
+
+- Adds **Virtual Wildcard Collections (`__@name__`)**: map multiple folders, cards, or other collections into one wildcard pool with zero file duplication, per-collection deduplication, and full Scheduler / nested wildcard / `ComfyUI-4A-NovelAI` support
+
+<details>
+<summary>Earlier releases (1.4.0 – 1.6.0)</summary>
+
+**1.6.0**
 
 - Adds a Browser toolbar drag-mode toggle (defaults to **Image meta**, switchable to **Card data**, saved per workflow): in **Card data** mode, dragging library items—including cards without preview images and list rows—into Meta Loader or Meta Apply uses the card's saved prompts, LoRAs, models, and parameters while skipping empty fields; images dragged from outside still read embedded image metadata
 - Fixes library preview image URLs without a file extension being rejected when dropped onto metadata nodes
@@ -61,54 +70,90 @@ Folder-backed prompt library and scheduler for ComfyUI: browse/edit wildcards an
 - Writes edits back to the current mode only, without overwriting the other mode's native text
 - Persists Meta Apply / Meta Loader previews via `/view` after upload so they survive workflow switches and restarts
 
+</details>
+
 ![Hero overview](docs/images/hero.png)
 
 ## Highlights
 
-### Prompt Manager frontend
+### Prompt Manager Browser & Library Organization
 
-A full, easy-to-use library UI. Prompts live as a normal folder tree (JSON cards + TXT wildcards), so you can back up or share by copying folders; import/export freely; generate preview images for cards (uses a built-in API workflow, or replace it with your own `api.json`). The last folder and sidebar expansion are remembered across reloads. After a library refresh you can align card model names to local files by hash.
+A full library UI backed directly by normal folders under `wildcards/` (JSON cards + `.webp` previews + traditional TXT wildcards), so backing up or sharing is as simple as copying folders.
+
+- **Two ways to open:** embed the **Prompt Manager Browser** node on the canvas, or launch from the ComfyUI **top-bar button** (click for a new tab, `Shift+click` for a sized window, right-click to add a Browser node to the canvas).
+- **Browsing & organization:** search, sorting, favorites, subfolder recursion, list / card views, Chinese / English UI toggle, and bulk operations (copy, move, delete, copy as wildcard, add to virtual collection). Browser state (active folder, view, send/drag mode, receiving Scheduler) is remembered per workflow.
+- **Built-in preview generation:** generate preview images for a single card or an entire folder in bulk using the built-in API workflow or your own `api.json`, saved directly as card WebP previews without cluttering ComfyUI's `output/`.
 
 ![Browser](docs/images/browser.png)
 
-### JSON card LoRAs / generation settings + wildcard auto-apply
+### Batch Import, External Wildcard Detection & Local Model Alignment
 
-JSON cards can sparsely store LoRAs, models, sampler settings (including seed/size), and double-sample settings. Empty fields are omitted from JSON; presence of a double-sample block means second pass ON (no separate enable flag). When Scheduler tracks resolve those cards via wildcard syntax, enable **Auto-embed Wildcard LoRAs** and/or **Auto-apply models / inference parameters** to write matching nodes before queueing, then restore the canvas baseline (seed is not restored). With auto-embed on, **Group same models / LoRAs** queues jobs that share the same stack together to reduce reloads. Conflict rules: LoRAs stack (skip same name); everything else is first-wins per field. **Bypass Switch** follows whether the card has double-sample fields—wire the second-pass subgraph/parameters into it (one switch per workflow for now). Dropping an image when creating a card still reads prompts only by default; use **Load generation settings from image** (with overwrite confirm) for models/params/size/LoRA. Detail view can also push the saved models / LoRA / parameters into the canvas in one click.
+- **Portable export & import:** export any folder or the entire library as a `pm4a-prompt-bundle` JSON (mixed JSON + TXT) for easy backup and sharing.
+- **Two TXT import modes:** split each line into individual JSON cards, or keep the file as a single traditional TXT wildcard.
+- **Detect Wildcards from other nodes:** scan other installed ComfyUI plugins' `wildcards/` directories right from the import dialog and import selected files in bulk.
+- **Local model alignment by hash:** after refreshing the library, align saved card model names and SHA-256 hashes to your local checkpoints/UNets in one click.
 
-![JSON card LoRAs / generation settings / wildcard auto-apply](docs/images/json_card_lora.png)
+![Batch import and external wildcard detection](docs/images/import_external_wildcards.png)
 
-### Multi-track Prompt Scheduler
+### Virtual Wildcard Collections (`__@name__`)
 
-Stack positives across tracks with random / sequence / shuffle, Impact-compatible wildcard parsing (`__key__`, `{a|b}`, weights, multi-select, folder and global name lookup), and optional STRING inputs wired into each track from the graph.
+Combine multiple folders, individual cards, or other collections into a single `__@name__` wildcard pool with **zero file duplication** on disk.
 
-**Nested wildcards (great for automation):** JSON `content` / `negative` and TXT bodies may contain further `__folder__` / `__path/file__`. Expansion resolves recursively and carries nested LoRAs, negatives, and sparse generation settings. Sequential batching uses a **leaf space**: nested branches **sum**, side-by-side `__a__, __b__` in one track **multiply**, multiple tracks take the **longest**; `{a|b}` and friends stay random and do not lengthen the cycle. A common pattern is “outer cards = LoRAs/presets to compare; inner `__scenes__` / suites = shared prompts”—**Count tasks** fills the job count from that leaf space, not just the top-level folder size.
+- **Sidebar integration:** collections live at the top of the folder tree and expand to show their mapped sources; right-click the sidebar to create one, or right-click any folder, card, or bulk selection to add it to a collection.
+- **Deduplication & live tracking:** edit collections with a cascading folder tree, source ordering, and a **Deduplicate same cards** toggle (ON = overlapping cards count once; OFF = repeated sources act as natural weights). Renaming or moving source folders/cards inside Prompt Manager updates mappings automatically, and deleting a collection never touches source files.
+- **Works everywhere wildcards work:** use `__@name__` in **Prompt Scheduler** (random / sequence / shuffle + **Count tasks**), inside nested wildcards, and in [ComfyUI-4A-NovelAI](https://github.com/tsukino4a/ComfyUI-4A-NovelAI).
 
-**Receiving Scheduler:** when a workflow has several Schedulers, Browser, Prompt Display, and Meta Apply show a **Receiving Scheduler** dropdown where you pick one or **All Schedulers**; the choice stays in sync everywhere and is saved with the workflow. A node whose `prompt_json` is wired to a Scheduler always sends to that one, and with a single Scheduler no choice is needed.
+![Virtual wildcard collections](docs/images/virtual_collections.png)
 
-Full rules and examples: [`docs/wildcard-nesting.md`](docs/wildcard-nesting.md) ([中文](docs/wildcard-nesting.zh-CN.md)).
+### JSON Card LoRAs, Generation Settings & Wildcard Auto-Apply
+
+JSON cards sparsely store models, LoRAs, first-pass sampler settings (with an aspect-ratio helper), and double-sample settings. Empty fields are omitted, and the presence of double-sample fields marks second pass ON.
+
+- **Easy authoring:** add LoRAs via LoraManager search or bulk-paste `<lora:name:strength>` strings; pull generation settings from a card's preview image on demand; push saved models / LoRAs / parameters from the detail view straight to the canvas in one click.
+- **Wildcard auto-apply on queue & batch:** when Scheduler tracks resolve cards via wildcard syntax, toggle **Auto-embed Wildcard LoRAs**, **Auto-apply models**, and/or **Auto-apply inference parameters** to write matching nodes before queueing and restore the canvas baseline afterward (seed is not restored). Conflict rules: LoRAs stack (skipping duplicate names); models and parameters are first-wins per field.
+- **Bypass Switch & batch grouping:** **Bypass Switch** follows whether the resolved card has double-sample fields—wire your second-pass subgraph/parameters into it. **Group same model/LoRA** sorts batch jobs sharing the same stack together to minimize reloads.
+
+![JSON card LoRAs / wildcard auto-apply](docs/images/json_card_lora.png)
+
+![JSON card generation settings and Bypass Switch](docs/images/card_settings_auto_apply.png)
+
+### Multi-track Prompt Scheduler & Nested Wildcards
+
+- **Multi-track assembly:** stack positive tracks plus a fixed negative track, wire external `STRING` inputs into any track, and save any track straight to the prompt library with `+`.
+- **Wildcard syntax & autocomplete:** supports random / sequence / shuffle modes, Impact-compatible parsing (`__key__`, `__@collection__`, `{a|b}`, empty choices `{a|}`, weights, multi-select, folder and global `*/name` lookup), and [ComfyUI-Autocomplete-Plus](https://github.com/newtextdoc1111/ComfyUI-Autocomplete-Plus) inside track textareas.
+- **Nested wildcards & leaf-space sequencing:** JSON `content` / `negative` and TXT bodies can recursively reference further `__folder__` / `__@collection__` / `__path/file__`, carrying nested LoRAs, negatives, and sparse generation settings. Sequential batching uses a **leaf space** (nested branches **sum**, side-by-side `__a__, __b__` **multiply**, multiple tracks take the **longest**; `{a|b}` stays random), and **Count tasks** fills the job count from that leaf space. Full rules and examples: [`docs/wildcard-nesting.md`](docs/wildcard-nesting.md) ([中文](docs/wildcard-nesting.zh-CN.md)).
+- **Receiving Scheduler:** in workflows with multiple Schedulers, Browser, Meta Loader, and Meta Apply share a synced **Receiving Scheduler** selector (one or **All Schedulers**, saved per workflow); a wired `prompt_json` always targets its connected Scheduler.
 
 ![Scheduler](docs/images/scheduler.png)
 
-### NovelAI (NAI) prompt and metadata management
+### NovelAI (NAI) Prompt & Metadata Management
 
-NAI generation nodes have moved to the standalone [ComfyUI-4A-NovelAI](https://github.com/tsukino4a/ComfyUI-4A-NovelAI) plugin. This project retains prompt-card storage, the Wildcard library, weight-display conversion, image-metadata reading/apply, and the bridge that sends prompts and sparse settings to NAI nodes. PM4A still works when the generation plugin is not installed.
+NAI generation nodes live in the standalone [ComfyUI-4A-NovelAI](https://github.com/tsukino4a/ComfyUI-4A-NovelAI) plugin. Prompt Manager retains dual-mode card storage, Wildcard resolution, weight-display conversion, NAI metadata reading/apply, and the bridge that sends prompts and sparse settings to NAI nodes—and works standalone without it.
 
-- JSON cards keep generic `content` / `negative` separate from native `nai.content` / `nai.negative`. Browser prefers the active mode's native text and only converts the other representation as a temporary fallback; edits are saved back to the active mode so `{}`, `[]`, and `N::text::` are not misinterpreted. The detail labels mark whether the visible text is native or a converted preview.
-- `nai.parameters` stores only sparse `steps`, `cfg`, `sampler`, `scheduler`, `cfg_rescale`, `width`, and `height`. Ordered `nai.characters` store each character's positive/negative text plus optional per-character `x/y`; model and generation seed remain on the standalone generation nodes.
-- PM4A continues to read NAI positive/negative prompts, character prompts and coordinates, plus the sampler and size fields from images and can apply them to the standalone Scheduler / Sampler.
-- NAI-only Wildcard expansion, multi-character scheduling, free-form positioning, serial batch, model/account usage, references, and txt2img/img2img/inpaint switching through a dedicated image-input node belong to the generation plugin.
+- **Separate native fields & safe conversion:** JSON cards keep Comfy `content` / `negative` independent from native `nai.content` / `nai.negative`. Browser displays the active mode's native text first and converts the other only as a fallback; edits save back to the active mode only so `{}`, `[]`, and `N::text::` are never corrupted.
+- **Sparse NAI parameters & character positioning:** `nai.parameters` stores sparse `steps`, `cfg`, `sampler`, `scheduler`, `cfg_rescale`, `width`, and `height`; `nai.characters` stores ordered per-character prompts plus optional visual `x/y` coordinates (flattened to `charN:` lines when used in Comfy).
+- **NAI metadata bridge:** reads positive/negative prompts, character prompts/coordinates, and sampler/size fields from NAI images and applies them to [ComfyUI-4A-NovelAI](https://github.com/tsukino4a/ComfyUI-4A-NovelAI) Scheduler / Sampler nodes.
 
 ![NAI cards and weight conversion](docs/images/nai_cards.png)
 
-### Metadata reuse (Meta Loader & Meta Apply)
+### Metadata Reuse (Meta Loader & Meta Apply) & Card-Data Drag Mode
 
-Read prompts and params from common image formats. Drop images from the Browser UI, outside the app, or ComfyUI assets; when Browser is switched to **Card data** drag mode, you can also drag library cards directly (including cards without preview images and list rows) to inspect or apply the saved card fields. One click to reuse prompts, sampler settings, and LoRA stacks (LoRA apply needs [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager)). Meta Apply has separate toggles for model, LoRA, inference parameters, and prompt. Applying parameters also syncs Bypass Switch from whether double-sample fields are present. Image metadata is recognized in the order 4APM → NovelAI → A1111 → ComfyUI native, so images saved only by the official save nodes still yield prompts, parameters, models, and LoRAs from ComfyUI's executed graph.
+- **Broad format support:** reads prompts, sampler settings, models, and LoRAs in priority order **4APM → NovelAI → A1111 → ComfyUI native executed graph** (PNG / JPEG / WebP).
+- **Drop images or library cards:** drop images from Browser, local files, or the ComfyUI Assets panel. Switch Browser's toolbar drag mode to **Card data** to drag library cards directly (including cards without previews and list rows) into **Meta Loader** or **Meta Apply** to inspect or apply their saved card fields.
+- **Meta Loader (`Prompt Display`):** live-follows a connected Scheduler's `prompt_json` or locks onto a dropped image/card snapshot; supports per-track refill to Scheduler, saving tracks to the library, and one-click apply for models, LoRAs (requires [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager)), and parameters.
+- **Meta Apply:** one-drop auto-apply with separate toggles for **Model**, **LoRA**, **Inference Parameters**, and **Prompt**, automatically syncing **Bypass Switch** from double-sample presence.
 
 ![Meta Apply](docs/images/meta_apply.png)
 
-### Input Parameters & Image Saver
+![Browser drag mode toggle (Image meta / Card data)](docs/images/browser_drag_mode.png)
 
-Simple wiring for sampler / resolution outputs; save PNG/JPEG/WebP with A1111-style metadata so your prompts and params stay portable and reusable (JPEG/WebP need `piexif`). When no model name is given, Image Saver uses the only Checkpoint / UNet upstream of `images` as the base model; with several upstream models it leaves the field empty instead of guessing.
+![Card-data drag mode and receiving Scheduler](docs/images/card_drag_and_target.png)
+
+### Input Parameters, Double Sample Parameters, Bypass Switch & Image Saver
+
+- **Input Parameters & Double Sample Parameters:** clean first-pass and second-pass sampler / resolution hubs with `1:1`–`21:9` aspect-ratio presets, one-click width/height swap, and `Parameters JSON` outputs.
+- **Bypass Switch:** wire-controlled Bypass/Always switcher for second-pass subgraphs or nodes, synced automatically by Wildcard auto-apply and Meta Apply.
+- **Image Saver:** saves PNG / JPEG / WebP with model/LoRA hashes and A1111-style metadata (`piexif` required for JPEG/WebP), and auto-detects the base model from the sole Checkpoint / UNet upstream of `images` when no model name is provided.
 
 ![Input Parameters and Image Saver](docs/images/input_saver.png)
 
@@ -135,21 +180,21 @@ Restart ComfyUI after install.
 1. Open **Workflow → Browse Templates → ComfyUI-4A-Prompt-Manager** and try:
    - `01_single_sampler_workflow` — Input Parameters → KSampler → Image Saver
    - `02_double_sampler_workflow` — Double Sample Parameters + second pass
-2. Open a **Prompt Manager Browser** node (or the top-menu browser). You should see shipped samples under `wildcards/examples/` (JSON cards + TXT wildcards).
-3. To learn **batch import**, use [`examples/pm4a_examples_bundle.json`](examples/pm4a_examples_bundle.json) — the same `pm4a-prompt-bundle` shape produced by library export (mixed `json` + `txt` entries). Import it from the Browser import dialog; do not put this file inside `wildcards/` (it is not a single prompt card).
+2. Open a **Prompt Manager Browser** node (or click the top-bar launcher). You should see shipped samples under `wildcards/examples/` (JSON cards + TXT wildcards).
+3. To try **batch import**, use [`examples/pm4a_examples_bundle.json`](examples/pm4a_examples_bundle.json) — the same `pm4a-prompt-bundle` format produced by library export (mixed `json` + `txt` entries). Import it from the Browser import dialog; do not put this file inside `wildcards/` (it is not a single prompt card).
 
 ## Nodes
 
 | Node | Role |
 |------|------|
-| Prompt Manager Browser | Full library UI in a node |
-| Prompt Scheduler | Build positive/negative strings from tracks |
-| Meta Loader (Prompt Display) | Inspect image metadata cards; apply LoRA text when Lora Manager is present |
-| Meta Apply | Auto-apply image metadata to linked targets (including LoRA via Lora Manager) |
-| Input Parameters | Seed / steps / cfg / sampler / size + JSON |
-| Double Sample Parameters | Second-pass sampler JSON |
-| Bypass Switch | Wire-controlled Bypass/Always for connected nodes; ON when the card has double-sample fields |
-| Image Saver | Save images with hashes & A1111 params |
+| Prompt Manager Browser | Full prompt library, virtual collections, and preview generator UI inside a node |
+| Prompt Scheduler | Multi-track prompt & nested wildcard builder with batch runner and auto-apply |
+| Meta Loader (`Prompt Display`) | Inspect image / card metadata, refill tracks to Scheduler, and apply LoRAs/models/params |
+| Meta Apply | One-drop auto-apply of image / card metadata with per-category toggles and Bypass sync |
+| Input Parameters | Seed / steps / cfg / sampler / scheduler / denoise / ratio-preset size + `Parameters JSON` |
+| Double Sample Parameters | Second-pass sampler `Parameters JSON` |
+| Bypass Switch | Wire-controlled Bypass/Always for connected nodes; ON when double-sample fields are present |
+| Image Saver | Save PNG / JPEG / WebP with resource hashes and A1111-style metadata |
 
 ## Example workflows & library samples
 
@@ -167,7 +212,10 @@ Select models in template workflows before running if loaders are empty or point
 
 - **Required extra:** [`piexif`](https://pypi.org/project/piexif/) (`>=1.1.3`) for JPEG/WebP EXIF when using Image Saver / preview EXIF
 - Pillow, NumPy, aiohttp are provided by ComfyUI
-- **Optional NAI generation plugin:** [ComfyUI-4A-NovelAI](https://github.com/tsukino4a/ComfyUI-4A-NovelAI); PM4A no longer registers NAI generation nodes
+- **Optional integrations:**
+  - [ComfyUI-Lora-Manager](https://github.com/willmiao/ComfyUI-Lora-Manager) for LoRA search, auto-embed, and metadata LoRA apply
+  - [ComfyUI-Autocomplete-Plus](https://github.com/newtextdoc1111/ComfyUI-Autocomplete-Plus) for tag autocomplete inside Scheduler tracks
+  - [ComfyUI-4A-NovelAI](https://github.com/tsukino4a/ComfyUI-4A-NovelAI) for NovelAI generation nodes (PM4A works standalone without it)
 
 Without `piexif`, PNG save still works; JPEG/WebP metadata write will error (preview WebP may skip EXIF silently).
 
