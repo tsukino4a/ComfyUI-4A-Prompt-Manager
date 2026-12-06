@@ -112,6 +112,15 @@ class LibraryWildcardResolver:
         str, tuple[wildcard_syntax.WildcardCandidate, ...]
     ]
     nai_dict: Mapping[str, Any] = field(default_factory=dict)
+    collection_defs: Mapping[str, Mapping[str, Any]] = field(
+        default_factory=lambda: MappingProxyType({})
+    )
+    _collection_entry_cache: dict[str, tuple[str, ...]] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+    _collection_candidate_cache: dict[
+        str, tuple[wildcard_syntax.WildcardCandidate, ...]
+    ] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_indexes(
@@ -123,6 +132,7 @@ class LibraryWildcardResolver:
         lora_dict: Mapping[str, Any] | None = None,
         settings_dict: Mapping[str, Any] | None = None,
         nai_dict: Mapping[str, Any] | None = None,
+        collections: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> "LibraryWildcardResolver":
         files = {
             key: tuple(values)
@@ -159,17 +169,44 @@ class LibraryWildcardResolver:
         candidate_keys.sort(
             key=lambda key: (_natural_display_key(displays.get(key, key)), key)
         )
-        folders: dict[str, tuple[str, ...]] = {}
-        for raw_folder in dict.fromkeys((*folder_keys, _ROOT_WILDCARD_KEY)):
+        # Single-pass O(N * depth) ancestor indexing instead of O(F * N) scans.
+        folder_lists: dict[str, list[str]] = {}
+        for raw_folder in folder_keys:
             folder = normalize_key(raw_folder)
-            if not folder:
-                continue
-            if folder == _ROOT_WILDCARD_KEY:
-                entries = candidate_keys
-            else:
-                prefix = folder + "/"
-                entries = [key for key in candidate_keys if key.startswith(prefix)]
-            folders[folder] = tuple(entries)
+            if folder and folder != _ROOT_WILDCARD_KEY:
+                folder_lists.setdefault(folder, [])
+        for key in candidate_keys:
+            parts = key.split("/")
+            for index in range(1, len(parts)):
+                ancestor = "/".join(parts[:index])
+                if ancestor in folder_lists:
+                    folder_lists[ancestor].append(key)
+        folders: dict[str, tuple[str, ...]] = {
+            folder: tuple(entries) for folder, entries in folder_lists.items()
+        }
+        folders[_ROOT_WILDCARD_KEY] = tuple(candidate_keys)
+        frozen_collections: dict[str, Mapping[str, Any]] = {}
+        if collections:
+            for raw_key, raw_rec in collections.items():
+                col_key = normalize_key(str(raw_key))
+                if not col_key or not isinstance(raw_rec, Mapping):
+                    continue
+                sources = tuple(
+                    (
+                        str(src.get("type") or "").strip().lower(),
+                        normalize_key(str(src.get("key") or "")),
+                    )
+                    for src in (raw_rec.get("sources") or ())
+                    if isinstance(src, Mapping)
+                    and str(src.get("key") or "").strip()
+                )
+                frozen_collections[col_key] = MappingProxyType(
+                    {
+                        "name": str(raw_rec.get("name") or col_key),
+                        "sources": sources,
+                        "dedupe": bool(raw_rec.get("dedupe", True)),
+                    }
+                )
         candidates = {
             key: tuple(
                 wildcard_syntax.WildcardCandidate(
@@ -219,13 +256,71 @@ class LibraryWildcardResolver:
             nai_dict=MappingProxyType(nai),
             candidate_dict=MappingProxyType(candidates),
             folder_candidate_dict=MappingProxyType(folder_candidates),
+            collection_defs=MappingProxyType(frozen_collections),
         )
+
+    def has_pool(self, key: str) -> bool:
+        normalized = normalize_key(key)
+        if normalized in self.collection_defs:
+            return True
+        return normalized in self.folder_entry_keys and normalized not in self.file_dict
+
+    def _resolve_collection_entries(
+        self, normalized: str, visiting: frozenset[str]
+    ) -> tuple[str, ...]:
+        cached = self._collection_entry_cache.get(normalized)
+        if cached is not None:
+            return cached
+        definition = self.collection_defs.get(normalized)
+        if definition is None or normalized in visiting:
+            return ()
+        next_visiting = visiting | {normalized}
+        collected: list[str] = []
+        for src_type, src_key in definition.get("sources") or ():
+            if src_type == "folder":
+                collected.extend(self.folder_entry_keys.get(src_key, ()))
+            elif src_type == "file":
+                if src_key in self.file_dict:
+                    collected.append(src_key)
+            elif src_type == "collection":
+                if src_key not in next_visiting and src_key in self.collection_defs:
+                    collected.extend(
+                        self._resolve_collection_entries(src_key, next_visiting)
+                    )
+        result = (
+            tuple(dict.fromkeys(collected))
+            if definition.get("dedupe", True)
+            else tuple(collected)
+        )
+        if not visiting:
+            self._collection_entry_cache[normalized] = result
+        return result
+
+    def _resolve_collection_candidates(
+        self, normalized: str
+    ) -> tuple[wildcard_syntax.WildcardCandidate, ...]:
+        cached = self._collection_candidate_cache.get(normalized)
+        if cached is not None:
+            return cached
+        entries = self._resolve_collection_entries(normalized, frozenset())
+        # Zero-copy reuse of existing frozen WildcardCandidate instances.
+        result = tuple(
+            candidate
+            for entry_key in entries
+            for candidate in self.candidate_dict.get(entry_key, ())
+        )
+        self._collection_candidate_cache[normalized] = result
+        return result
 
     def option_count(self, key: str) -> int:
         normalized = normalize_key(key)
         if normalized in self.candidate_dict:
             return len(self.candidate_dict[normalized])
-        return len(self.folder_candidate_dict.get(normalized, ()))
+        if normalized in self.folder_candidate_dict:
+            return len(self.folder_candidate_dict[normalized])
+        if normalized in self.collection_defs:
+            return len(self._resolve_collection_candidates(normalized))
+        return 0
 
     def resolve(
         self, key: str
@@ -257,6 +352,8 @@ class LibraryWildcardResolver:
         folder_candidates = self.folder_candidate_dict.get(normalized)
         if folder_candidates is not None:
             return folder_candidates
+        if normalized in self.collection_defs:
+            return self._resolve_collection_candidates(normalized)
         return ()
 
 

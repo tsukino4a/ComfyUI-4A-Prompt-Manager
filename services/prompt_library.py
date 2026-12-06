@@ -20,6 +20,7 @@ try:
     )
     from ..storage import library_index_cache as index_cache
     from ..storage import library_metadata as metadata
+    from ..storage import virtual_collections as vcol
     from ..storage.prompt_documents import (
         IMAGE_EXTS,
         _detect_image_extension,
@@ -74,6 +75,7 @@ except ImportError:  # standalone preview
     )
     from storage import library_index_cache as index_cache  # type: ignore
     from storage import library_metadata as metadata  # type: ignore
+    from storage import virtual_collections as vcol  # type: ignore
     from storage.prompt_documents import (  # type: ignore
         IMAGE_EXTS,
         _detect_image_extension,
@@ -140,9 +142,11 @@ _lora_dict: dict[str, dict[str, Any]] = {}
 _settings_dict: dict[str, dict[str, Any]] = {}
 _nai_dict: dict[str, dict[str, Any]] = {}
 _folder_display_paths: dict[str, str] = {}
+_collections: dict[str, dict[str, Any]] = {}
 _conflict_keys: tuple[str, ...] = ()
 _loaded_root: Optional[Path] = None
 _resolver_snapshot: Optional[LibraryWildcardResolver] = None
+_folder_file_keys_cache: Optional[dict[str, list[str]]] = None
 _NAI_UNSET = object()
 
 ProgressCallback = Callable[[int, int, str], None]
@@ -285,7 +289,13 @@ def _publish_library_indexes(
 ) -> None:
     global _file_dict, _folder_dict, _file_paths
     global _display_paths, _negative_dict, _note_dict, _lora_dict, _settings_dict, _nai_dict
-    global _folder_display_paths, _conflict_keys, _loaded_root
+    global _folder_display_paths, _collections, _conflict_keys, _loaded_root
+    loaded_collections: dict[str, dict[str, Any]] = {}
+    if root.is_dir():
+        try:
+            loaded_collections = vcol.load_collections(root)
+        except (vcol.CollectionError, OSError) as exc:
+            logger.warning("Virtual collections could not be loaded: %s", exc)
     with _lock:
         _file_dict = file_dict
         _folder_dict = folder_dict
@@ -297,6 +307,7 @@ def _publish_library_indexes(
         _settings_dict = settings_dict
         _nai_dict = nai_dict
         _folder_display_paths = folder_display_paths
+        _collections = loaded_collections
         _conflict_keys = conflict_keys
         _loaded_root = root
         _invalidate_resolver_snapshot()
@@ -895,8 +906,9 @@ def ensure_loaded() -> None:
 
 def _invalidate_resolver_snapshot() -> None:
     """Drop the cached resolver. Call while holding ``_lock`` after index edits."""
-    global _resolver_snapshot
+    global _resolver_snapshot, _folder_file_keys_cache
     _resolver_snapshot = None
+    _folder_file_keys_cache = None
 
 
 def snapshot_resolver() -> LibraryWildcardResolver:
@@ -917,6 +929,7 @@ def snapshot_resolver() -> LibraryWildcardResolver:
                 _lora_dict,
                 _settings_dict,
                 nai_dict=_nai_dict,
+                collections=_collections,
             )
         return _resolver_snapshot
 
@@ -1125,6 +1138,12 @@ def rename_folder(folder: str, name: str) -> dict:
             )
         except (metadata.MetadataError, OSError) as exc:
             logger.warning("Folder renamed but metadata could not be updated: %s", exc)
+
+        _remap_collections_locked(
+            root,
+            folder_moves={folder_key: target_key},
+            file_moves=key_moves,
+        )
 
         return {
             "old_path": folder_key,
@@ -2276,6 +2295,7 @@ def operate_items(
                     apply_index_change(old_key, target / relative if target else None)
 
         next_folder_displays: dict[str, str] = {}
+        folder_moves: dict[str, str] = {}
         for folder_key, folder_display in original_folder_displays.items():
             if folder_key == ROOT_WILDCARD_KEY:
                 continue
@@ -2304,6 +2324,8 @@ def operate_items(
                 next_folder_displays[folder_key] = folder_display
             if target_key:
                 next_folder_displays[target_key] = target_display
+                if action == "move" and target_key != folder_key:
+                    folder_moves[folder_key] = target_key
 
         next_folder_dict, next_folder_displays = _rebuild_folder_indexes_from_known(
             next_file_dict, next_display_paths, next_folder_displays
@@ -2336,6 +2358,13 @@ def operate_items(
             )
         except (metadata.MetadataError, OSError) as exc:
             logger.warning("Items changed but metadata could not be updated: %s", exc)
+
+        if action == "move":
+            _remap_collections_locked(
+                root,
+                folder_moves=folder_moves,
+                file_moves=key_moves,
+            )
 
         result = {
             "action": action,
@@ -2374,8 +2403,24 @@ def list_entries(
     favorite_keys = set(get_favorites()) if favorites_only else None
 
     with _lock:
+        collection_allowed_keys: Optional[set[str]] = None
+        if prefix_n and vcol.is_collection_key(prefix_n):
+            if prefix_n not in _collections:
+                return [], 0
+            # Resolve mapped entry keys using the cached folder index.
+            collection_allowed_keys = set(
+                _resolve_collection_keys_locked(prefix_n, frozenset())
+            )
+            if not collection_allowed_keys:
+                return [], 0
+
         items: list[dict] = []
-        for key, lines in _file_dict.items():
+        candidate_iter = (
+            ((k, _file_dict[k]) for k in collection_allowed_keys if k in _file_dict)
+            if collection_allowed_keys is not None
+            else _file_dict.items()
+        )
+        for key, lines in candidate_iter:
             if favorite_keys is not None and key not in favorite_keys:
                 continue
             display_path = _display_paths.get(key, key)
@@ -2383,7 +2428,7 @@ def list_entries(
             source_path = _file_paths.get(key)
             entry_format = _entry_format(source_path)
 
-            if prefix_n:
+            if prefix_n and collection_allowed_keys is None:
                 if immediate_only:
                     if not key.startswith(prefix_n + "/"):
                         continue
@@ -2513,6 +2558,21 @@ def get_entry(key: str) -> Optional[dict]:
                 "content": "",
                 "option_count": len(_folder_dict[n]),
                 "wildcard_syntax": f"__{n}__",
+                "has_image": False,
+            }
+        if n in _collections:
+            rec = _collections[n]
+            keys = _resolve_collection_keys_locked(n, frozenset())
+            option_count = sum(len(_file_dict.get(k, ())) for k in keys)
+            return {
+                "key": n,
+                "type": "collection",
+                "name": rec["name"],
+                "display_path": n,
+                "content": "",
+                "option_count": option_count,
+                "wildcard_syntax": f"__{n}__",
+                "dedupe": bool(rec.get("dedupe", True)),
                 "has_image": False,
             }
     return None
@@ -2706,6 +2766,8 @@ def _update_json_entry_locked(
         )
     except (metadata.MetadataError, OSError) as exc:
         logger.warning("Prompt saved but metadata could not be updated: %s", exc)
+    if key_changed:
+        _remap_collections_locked(root, file_moves={normalized_key: target_key})
     entry = get_entry(target_key)
     if not entry:
         raise RuntimeError(tr("保存后无法重新读取提示词"))
@@ -2921,6 +2983,8 @@ def update_entry(
             )
         except (metadata.MetadataError, OSError) as exc:
             logger.warning("Prompt saved but metadata could not be updated: %s", exc)
+        if key_changed:
+            _remap_collections_locked(root, file_moves={normalized_key: target_key})
         entry = get_entry(target_key)
         if not entry:
             raise RuntimeError(tr("保存后无法重新读取提示词"))
@@ -3117,7 +3181,305 @@ def build_folder_tree() -> dict:
         "root": loaded,
         "file_count": len(keys),
         "tree": _to_list(root_children),
+        "collections": list_collections(),
     }
+
+
+def _remap_collections_locked(
+    root: Path,
+    *,
+    folder_moves: Mapping[str, str] | None = None,
+    file_moves: Mapping[str, str] | None = None,
+    collection_moves: Mapping[str, str] | None = None,
+) -> None:
+    """Update persisted collection references after in-app renames/moves."""
+    if not _collections:
+        return
+    if not vcol.remap_sources_in_memory(
+        _collections,
+        folder_moves=folder_moves,
+        file_moves=file_moves,
+        collection_moves=collection_moves,
+    ):
+        return
+    _invalidate_resolver_snapshot()
+    try:
+        vcol.save_collections(root, _collections)
+    except OSError as exc:
+        logger.warning("Virtual collections could not be remapped on disk: %s", exc)
+
+
+def _folder_file_keys_map_locked() -> dict[str, list[str]]:
+    """Build and cache O(N * depth) folder_key -> list of entry keys under lock."""
+    global _folder_file_keys_cache
+    if _folder_file_keys_cache is not None:
+        return _folder_file_keys_cache
+    folder_map: dict[str, list[str]] = {}
+    for key in _file_dict:
+        parts = key.split("/")
+        for idx in range(1, len(parts)):
+            ancestor = "/".join(parts[:idx])
+            folder_map.setdefault(ancestor, []).append(key)
+    folder_map[ROOT_WILDCARD_KEY] = list(_file_dict)
+    _folder_file_keys_cache = folder_map
+    return folder_map
+
+
+def _resolve_collection_keys_locked(
+    collection_key: str,
+    visiting: frozenset[str],
+    folder_map: dict[str, list[str]] | None = None,
+) -> list[str]:
+    rec = _collections.get(collection_key)
+    if not rec or collection_key in visiting:
+        return []
+    next_visiting = visiting | {collection_key}
+    fmap = folder_map if folder_map is not None else _folder_file_keys_map_locked()
+    collected: list[str] = []
+    for src in rec.get("sources") or ():
+        src_type = src.get("type")
+        src_key = src.get("key")
+        if src_type == "folder":
+            collected.extend(fmap.get(src_key, ()))
+        elif src_type == "file":
+            if src_key in _file_dict:
+                collected.append(src_key)
+        elif src_type == "collection":
+            if src_key not in next_visiting and src_key in _collections:
+                collected.extend(
+                    _resolve_collection_keys_locked(src_key, next_visiting, fmap)
+                )
+    if rec.get("dedupe", True):
+        return list(dict.fromkeys(collected))
+    return collected
+
+
+def _serialize_collection_locked(
+    rec: dict[str, Any],
+    folder_map: dict[str, list[str]],
+) -> dict[str, Any]:
+    col_key = rec["key"]
+    resolved_keys = _resolve_collection_keys_locked(col_key, frozenset(), folder_map)
+    unique_count = len(set(resolved_keys))
+    sources_out: list[dict[str, Any]] = []
+    missing_count = 0
+    for src in rec.get("sources") or ():
+        src_type = src["type"]
+        src_key = src["key"]
+        if src_type == "folder":
+            exists = src_key in _folder_display_paths
+            display = _folder_display_paths.get(src_key, src_key)
+            count = len(folder_map.get(src_key, ()))
+            label = display.rsplit("/", 1)[-1] if display else src_key
+        elif src_type == "file":
+            exists = src_key in _file_dict
+            display = _display_paths.get(src_key, src_key)
+            count = 1 if exists else 0
+            label = display.rsplit("/", 1)[-1] if display else src_key
+        else:
+            target_col = _collections.get(src_key)
+            exists = target_col is not None
+            display = src_key
+            label = target_col["name"] if target_col else src_key
+            count = (
+                len(set(_resolve_collection_keys_locked(src_key, frozenset({col_key}), folder_map)))
+                if exists
+                else 0
+            )
+        if not exists:
+            missing_count += 1
+        sources_out.append(
+            {
+                "type": src_type,
+                "key": src_key,
+                "name": label,
+                "display_path": display,
+                "file_count": count,
+                "missing": not exists,
+            }
+        )
+    return {
+        "key": col_key,
+        "name": rec["name"],
+        "path": col_key,
+        "wildcard_syntax": f"__{col_key}__",
+        "dedupe": bool(rec.get("dedupe", True)),
+        "file_count": unique_count,
+        "pool_count": len(resolved_keys),
+        "missing_count": missing_count,
+        "sources": sources_out,
+    }
+
+
+def list_collections() -> list[dict[str, Any]]:
+    """Return all virtual collections enriched with live counts and source metadata."""
+    ensure_loaded()
+    with _lock:
+        if not _collections:
+            return []
+        folder_map = _folder_file_keys_map_locked()
+        items = [
+            _serialize_collection_locked(rec, folder_map)
+            for rec in _collections.values()
+        ]
+    items.sort(key=lambda item: (item["name"].casefold(), item["key"]))
+    return items
+
+
+def create_collection(
+    name: str,
+    sources: list[dict[str, Any]],
+    *,
+    dedupe: bool = True,
+) -> dict[str, Any]:
+    """Create a virtual wildcard collection persisted under ``.pm4a/collections.json``."""
+    ensure_loaded()
+    clean_name, col_key = vcol.validate_collection_name(name)
+    clean_sources = vcol.validate_sources(sources)
+    with _lock:
+        root = Path(_loaded_root or get_wildcards_path())
+        if col_key in _collections:
+            raise FileExistsError(tr("已存在同名虚拟合集：{name}", name=clean_name))
+        cycle = vcol.detect_cycle(_collections, col_key, clean_sources)
+        if cycle:
+            raise ValueError(
+                tr("虚拟合集存在循环引用：{cycle}", cycle=" → ".join(cycle))
+            )
+        record = {
+            "key": col_key,
+            "name": clean_name,
+            "sources": clean_sources,
+            "dedupe": bool(dedupe),
+        }
+        next_collections = dict(_collections)
+        next_collections[col_key] = record
+        vcol.save_collections(root, next_collections)
+        _collections[col_key] = record
+        _invalidate_resolver_snapshot()
+        folder_map = _folder_file_keys_map_locked()
+        return _serialize_collection_locked(record, folder_map)
+
+
+def _update_collection_locked(
+    old_key: str,
+    *,
+    name: Optional[str] = None,
+    sources: Optional[list[dict[str, Any]]] = None,
+    dedupe: Optional[bool] = None,
+) -> dict[str, Any]:
+    root = Path(_loaded_root or get_wildcards_path())
+    existing = _collections.get(old_key)
+    if not existing:
+        raise FileNotFoundError(tr("虚拟合集不存在"))
+    if name is not None:
+        next_name, next_key = vcol.validate_collection_name(name)
+    else:
+        next_name, next_key = existing["name"], old_key
+    if next_key != old_key and next_key in _collections:
+        raise FileExistsError(tr("已存在同名虚拟合集：{name}", name=next_name))
+    next_sources = (
+        vcol.validate_sources(sources)
+        if sources is not None
+        else [dict(src) for src in existing.get("sources") or ()]
+    )
+    next_dedupe = (
+        bool(dedupe) if dedupe is not None else bool(existing.get("dedupe", True))
+    )
+
+    next_collections = {k: dict(v) for k, v in _collections.items()}
+    next_collections.pop(old_key, None)
+    if next_key != old_key:
+        vcol.remap_sources_in_memory(
+            next_collections, collection_moves={old_key: next_key}
+        )
+    cycle = vcol.detect_cycle(next_collections, next_key, next_sources)
+    if cycle:
+        raise ValueError(
+            tr("虚拟合集存在循环引用：{cycle}", cycle=" → ".join(cycle))
+        )
+    updated_record = {
+        "key": next_key,
+        "name": next_name,
+        "sources": next_sources,
+        "dedupe": next_dedupe,
+    }
+    next_collections[next_key] = updated_record
+    vcol.save_collections(root, next_collections)
+    _collections.clear()
+    _collections.update(next_collections)
+    _invalidate_resolver_snapshot()
+    folder_map = _folder_file_keys_map_locked()
+    return _serialize_collection_locked(updated_record, folder_map)
+
+
+def update_collection(
+    key: str,
+    *,
+    name: Optional[str] = None,
+    sources: Optional[list[dict[str, Any]]] = None,
+    dedupe: Optional[bool] = None,
+) -> dict[str, Any]:
+    """Update a virtual collection's name, sources, or dedupe setting."""
+    ensure_loaded()
+    old_key = normalize_key(key)
+    with _lock:
+        return _update_collection_locked(
+            old_key, name=name, sources=sources, dedupe=dedupe
+        )
+
+
+def delete_collection(key: str) -> dict[str, Any]:
+    """Delete a virtual collection definition without touching any source files."""
+    ensure_loaded()
+    col_key = normalize_key(key)
+    with _lock:
+        root = Path(_loaded_root or get_wildcards_path())
+        if col_key not in _collections:
+            raise FileNotFoundError(tr("虚拟合集不存在"))
+        next_collections = {k: dict(v) for k, v in _collections.items() if k != col_key}
+        vcol.save_collections(root, next_collections)
+        _collections.clear()
+        _collections.update(next_collections)
+        _invalidate_resolver_snapshot()
+    return {"deleted_key": col_key}
+
+
+def add_sources_to_collection(
+    key: str,
+    sources: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Append one or more sources to an existing virtual collection."""
+    ensure_loaded()
+    col_key = normalize_key(key)
+    additions = vcol.validate_sources(sources)
+    with _lock:
+        existing = _collections.get(col_key)
+        if not existing:
+            raise FileNotFoundError(tr("虚拟合集不存在"))
+        merged = [dict(src) for src in (existing.get("sources") or ())] + additions
+        return _update_collection_locked(col_key, sources=merged)
+
+
+def remove_source_from_collection(
+    key: str,
+    source_type: str,
+    source_key: str,
+) -> dict[str, Any]:
+    """Remove a single mapped source from a virtual collection."""
+    ensure_loaded()
+    col_key = normalize_key(key)
+    target_type = str(source_type or "").strip().lower()
+    target_key = normalize_key(str(source_key or ""))
+    with _lock:
+        existing = _collections.get(col_key)
+        if not existing:
+            raise FileNotFoundError(tr("虚拟合集不存在"))
+        remaining = [
+            dict(src)
+            for src in (existing.get("sources") or ())
+            if not (src.get("type") == target_type and src.get("key") == target_key)
+        ]
+        return _update_collection_locked(col_key, sources=remaining)
 
 
 def list_sources_and_tree() -> dict:

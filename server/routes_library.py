@@ -801,3 +801,174 @@ async def handle_update_favorites(request: web.Request) -> web.Response:
     except Exception as exc:
         logger.exception("favorites update failed")
         return _json_error(tr("收藏保存失败：{error}", error=exc), 500)
+
+
+async def _read_json_dict(request: web.Request) -> dict | None:
+    try:
+        data = await request.json()
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def handle_list_collections(_request: web.Request) -> web.Response:
+    try:
+        return web.json_response({"success": True, "collections": wc.list_collections()})
+    except Exception as exc:
+        logger.exception("collections load failed")
+        return _json_error(tr("虚拟合集读取失败：{error}", error=exc), 500)
+
+
+async def handle_create_collection(request: web.Request) -> web.Response:
+    data = await _read_json_dict(request)
+    if data is None:
+        return _json_error("invalid json")
+    name = data.get("name", "")
+    sources = data.get("sources", [])
+    dedupe = data.get("dedupe", True)
+    if not isinstance(dedupe, bool):
+        return _json_error("dedupe must be boolean")
+    try:
+        collection = await asyncio.to_thread(
+            wc.create_collection,
+            name,
+            sources,
+            dedupe=dedupe,
+        )
+        return web.json_response(
+            {
+                "success": True,
+                "collection": collection,
+                "collections": wc.list_collections(),
+            }
+        )
+    except FileExistsError as exc:
+        return _json_error(str(exc), 409)
+    except ValueError as exc:
+        return _json_error(str(exc))
+    except Exception as exc:
+        logger.exception("collection create failed")
+        return _json_error(tr("创建虚拟合集失败：{error}", error=exc), 500)
+
+
+async def handle_update_collection(request: web.Request) -> web.Response:
+    data = await _read_json_dict(request)
+    if data is None:
+        return _json_error("invalid json")
+    key = data.get("key")
+    if not isinstance(key, str) or not key.strip():
+        return _json_error("missing key")
+    name = data.get("name") if "name" in data else None
+    sources = data.get("sources") if "sources" in data else None
+    dedupe = data.get("dedupe") if "dedupe" in data else None
+    if dedupe is not None and not isinstance(dedupe, bool):
+        return _json_error("dedupe must be boolean")
+    try:
+        collection = await asyncio.to_thread(
+            wc.update_collection,
+            key,
+            name=name,
+            sources=sources,
+            dedupe=dedupe,
+        )
+        return web.json_response(
+            {
+                "success": True,
+                "old_key": wc.normalize_key(key),
+                "collection": collection,
+                "collections": wc.list_collections(),
+            }
+        )
+    except FileNotFoundError as exc:
+        return _json_error(str(exc), 404)
+    except FileExistsError as exc:
+        return _json_error(str(exc), 409)
+    except ValueError as exc:
+        return _json_error(str(exc))
+    except Exception as exc:
+        logger.exception("collection update failed")
+        return _json_error(tr("更新虚拟合集失败：{error}", error=exc), 500)
+
+
+async def handle_delete_collection(request: web.Request) -> web.Response:
+    data = await _read_json_dict(request)
+    if data is None:
+        return _json_error("invalid json")
+    key = data.get("key")
+    if not isinstance(key, str) or not key.strip():
+        return _json_error("missing key")
+    try:
+        result = await asyncio.to_thread(wc.delete_collection, key)
+        return web.json_response(
+            {
+                "success": True,
+                **result,
+                "collections": wc.list_collections(),
+            }
+        )
+    except FileNotFoundError as exc:
+        return _json_error(str(exc), 404)
+    except ValueError as exc:
+        return _json_error(str(exc))
+    except Exception as exc:
+        logger.exception("collection delete failed")
+        return _json_error(tr("删除虚拟合集失败：{error}", error=exc), 500)
+
+
+async def handle_add_collection_sources(request: web.Request) -> web.Response:
+    data = await _read_json_dict(request)
+    if data is None:
+        return _json_error("invalid json")
+    key = data.get("key")
+    sources = data.get("sources")
+    if not isinstance(key, str) or not key.strip():
+        return _json_error("missing key")
+    try:
+        collection = await asyncio.to_thread(
+            wc.add_sources_to_collection, key, sources
+        )
+        return web.json_response(
+            {
+                "success": True,
+                "collection": collection,
+                "collections": wc.list_collections(),
+            }
+        )
+    except FileNotFoundError as exc:
+        return _json_error(str(exc), 404)
+    except ValueError as exc:
+        return _json_error(str(exc))
+    except Exception as exc:
+        logger.exception("collection add sources failed")
+        return _json_error(tr("添加到虚拟合集失败：{error}", error=exc), 500)
+
+
+async def handle_remove_collection_source(request: web.Request) -> web.Response:
+    data = await _read_json_dict(request)
+    if data is None:
+        return _json_error("invalid json")
+    key = data.get("key")
+    source_type = data.get("type")
+    source_key = data.get("source_key")
+    if not isinstance(key, str) or not key.strip():
+        return _json_error("missing key")
+    if not isinstance(source_type, str) or not isinstance(source_key, str):
+        return _json_error("missing source")
+    try:
+        collection = await asyncio.to_thread(
+            wc.remove_source_from_collection, key, source_type, source_key
+        )
+        return web.json_response(
+            {
+                "success": True,
+                "collection": collection,
+                "collections": wc.list_collections(),
+            }
+        )
+    except FileNotFoundError as exc:
+        return _json_error(str(exc), 404)
+    except ValueError as exc:
+        return _json_error(str(exc))
+    except Exception as exc:
+        logger.exception("collection remove source failed")
+        return _json_error(tr("从虚拟合集移除失败：{error}", error=exc), 500)

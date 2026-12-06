@@ -886,10 +886,106 @@
     </section>
   </div>
 
+  <div id="collection-modal" class="modal-backdrop" hidden>
+    <section class="collection-dialog" role="dialog" aria-modal="true" aria-labelledby="collection-modal-title">
+      <header class="modal-header">
+        <div>
+          <h2 id="collection-modal-title" data-i18n="新建虚拟合集">新建虚拟合集</h2>
+          <p id="collection-wildcard-preview" class="collection-wildcard-preview"></p>
+        </div>
+        <button type="button" id="collection-modal-close" class="modal-close-button" title="关闭" aria-label="关闭" data-i18n-title="关闭" data-i18n-aria-label="关闭">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </header>
+      <form id="collection-modal-form" class="collection-modal-form" novalidate>
+        <div class="collection-modal-body">
+          <div class="collection-top-fields">
+            <label class="create-field collection-name-field">
+              <span data-i18n="合集名称">合集名称</span>
+              <input id="collection-name-input" type="text" maxlength="120" autocomplete="off" spellcheck="false" placeholder="输入虚拟合集名称（自动带 @ 前缀）" data-i18n-placeholder="输入虚拟合集名称（自动带 @ 前缀）" />
+            </label>
+            <label class="collection-dedupe-toggle">
+              <input id="collection-dedupe-input" type="checkbox" checked />
+              <span data-i18n="同卡片去重">同卡片去重</span>
+            </label>
+          </div>
+          <div class="collection-picker-grid">
+            <div class="collection-picker-pane">
+              <div class="collection-pane-head">
+                <span data-i18n="选择目录">选择目录</span>
+                <input id="collection-picker-search" type="search" autocomplete="off" spellcheck="false" placeholder="筛选目录…" data-i18n-placeholder="筛选目录…" />
+              </div>
+              <div id="collection-picker-tree" class="collection-picker-tree"></div>
+            </div>
+            <div class="collection-picker-pane">
+              <div class="collection-pane-head">
+                <span data-i18n="已选来源">已选来源</span>
+                <span id="collection-selected-summary" class="collection-selected-summary">0</span>
+              </div>
+              <div id="collection-selected-list" class="collection-selected-list"></div>
+            </div>
+          </div>
+        </div>
+        <footer class="modal-footer">
+          <p id="collection-modal-status" class="modal-status" aria-live="polite"></p>
+          <div class="modal-actions">
+            <button type="button" id="collection-modal-cancel" class="modal-secondary-button" data-i18n="取消">取消</button>
+            <button type="submit" id="collection-modal-save" class="modal-primary-button" data-i18n="保存">保存</button>
+          </div>
+        </footer>
+      </form>
+    </section>
+  </div>
+
+  <div id="collection-quick-add-modal" class="modal-backdrop compact-modal-backdrop" hidden>
+    <section class="folder-create-dialog operation-dialog" role="dialog" aria-modal="true" aria-labelledby="collection-quick-add-title">
+      <header class="modal-header compact-modal-header">
+        <div>
+          <h2 id="collection-quick-add-title" data-i18n="添加到虚拟合集">添加到虚拟合集</h2>
+          <p id="collection-quick-add-summary"></p>
+        </div>
+        <button type="button" id="collection-quick-add-close" class="modal-close-button" title="关闭" aria-label="关闭" data-i18n-title="关闭" data-i18n-aria-label="关闭">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </header>
+      <div class="folder-create-form">
+        <div id="collection-quick-add-list" class="collection-quick-add-list"></div>
+        <div class="modal-actions">
+          <button type="button" id="collection-quick-add-new" class="modal-secondary-button" data-i18n="新建合集并加入">新建合集并加入</button>
+          <button type="button" id="collection-quick-add-cancel" class="modal-secondary-button" data-i18n="关闭">关闭</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
   <div id="folder-context-menu" class="folder-context-menu" hidden role="menu">
+    <button type="button" data-context-action="collection-edit" data-context-collection role="menuitem" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l11-11-4-4L4 16v4Z" /><path d="m13.5 6.5 4 4" /></svg>
+      <span data-i18n="编辑合集设置">编辑合集设置</span>
+    </button>
+    <button type="button" data-context-action="collection-wildcard" data-context-collection role="menuitem" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v10A1.5 1.5 0 0 0 5.5 17H8" /></svg>
+      <span data-i18n="复制合集 Wildcard">复制合集 Wildcard</span>
+    </button>
+    <button type="button" data-context-action="collection-delete" class="context-danger" data-context-collection role="menuitem" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></svg>
+      <span data-i18n="删除虚拟合集">删除虚拟合集</span>
+    </button>
+    <button type="button" data-context-action="collection-source-reveal" data-context-collection-source role="menuitem" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h6l2 2h8v11H4Z" /></svg>
+      <span data-i18n="定位到原目录">定位到原目录</span>
+    </button>
+    <button type="button" data-context-action="collection-source-remove" class="context-danger" data-context-collection-source role="menuitem" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6 18 18M18 6 6 18" /></svg>
+      <span data-i18n="从此合集移除">从此合集移除</span>
+    </button>
     <button type="button" data-context-action="create" role="menuitem">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h6l2 2h8v11H4Z" /><path d="M12 11v6M9 14h6" /></svg>
       <span data-i18n="新建子文件夹">新建子文件夹</span>
+    </button>
+    <button type="button" data-context-action="collection-create" role="menuitem">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7.5 12 12l9-4.5L12 3Z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" /></svg>
+      <span data-i18n="新建虚拟合集">新建虚拟合集</span>
     </button>
     <button type="button" data-context-action="rename" role="menuitem">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l11-11-4-4L4 16v4Z" /><path d="m13.5 6.5 4 4" /></svg>
@@ -899,6 +995,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v10A1.5 1.5 0 0 0 5.5 17H8" /></svg>
       <span data-i18n="复制文件夹 Wildcard">复制文件夹 Wildcard</span>
     </button>
+    <button type="button" data-context-action="prompt-wildcard" data-context-prompt role="menuitem">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v10A1.5 1.5 0 0 0 5.5 17H8" /></svg>
+      <span data-i18n="复制为 Wildcard">复制为 Wildcard</span>
+    </button>
     <button type="button" data-context-action="export" role="menuitem">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5Z" /><path d="M14 3v5h5M12 17V10m-3 3 3-3 3 3" /></svg>
       <span data-i18n="导出文件夹提示词">导出文件夹提示词</span>
@@ -906,10 +1006,6 @@
     <button type="button" data-context-action="generate" role="menuitem">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8" /><circle cx="12" cy="12" r="3" /></svg>
       <span data-i18n="批量生成示例图">批量生成示例图</span>
-    </button>
-    <button type="button" data-context-action="prompt-wildcard" data-context-prompt role="menuitem">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v10A1.5 1.5 0 0 0 5.5 17H8" /></svg>
-      <span data-i18n="复制为 Wildcard">复制为 Wildcard</span>
     </button>
     <div class="context-menu-separator" data-context-operation aria-hidden="true"></div>
     <button type="button" data-context-action="operation-copy" data-context-operation role="menuitem">
@@ -919,6 +1015,10 @@
     <button type="button" data-context-action="operation-move" data-context-operation role="menuitem">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h6l2 2h8v11H4Z" /><path d="m11 12 3 3-3 3M6 15h8" /></svg>
       <span data-i18n="移动到…">移动到…</span>
+    </button>
+    <button type="button" data-context-action="add-to-collection" data-context-add-collection role="menuitem">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7.5 12 12l9-4.5L12 3Z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" /></svg>
+      <span data-i18n="添加到虚拟合集…">添加到虚拟合集…</span>
     </button>
     <button type="button" data-context-action="operation-delete" class="context-danger" data-context-operation role="menuitem">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M7 7l1 13h8l1-13M10 11v5M14 11v5" /></svg>

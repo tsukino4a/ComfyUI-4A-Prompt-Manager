@@ -167,7 +167,7 @@ def _is_sequenceable_key(
     key: str, resolver: LibraryWildcardResolver
 ) -> bool:
     """True when a wildcard key exposes more than one sequential candidate."""
-    if key in resolver.folder_entry_keys and key not in resolver.file_dict:
+    if resolver.has_pool(key):
         return True
     return len(resolver.file_dict.get(key, ())) > 1
 
@@ -415,7 +415,7 @@ def prepare_run(
         if track["enabled"]
         for key in wildcard_keys(track["text"])
         if (
-            (key in resolver.folder_entry_keys and key not in resolver.file_dict)
+            resolver.has_pool(key)
             or len(resolver.file_dict.get(key, ())) > 1
         )
     ]
@@ -425,9 +425,8 @@ def prepare_run(
             continue
         for folder in wildcard_keys(track["text"]):
             if (
-                folder in resolver.folder_entry_keys
-                and folder not in resolver.file_dict
-                and not resolver.folder_entry_keys[folder]
+                resolver.has_pool(folder)
+                and resolver.option_count(folder) == 0
             ):
                 raise ValueError(
                     tr(

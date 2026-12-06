@@ -183,6 +183,8 @@ const APPLY_ICONS = {
 
 const CHEVRON_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>`;
 const FOLDER_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5h5l2 2h9v11H4z" /></svg>`;
+const COLLECTION_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3 7.5 12 12l9-4.5L12 3Z" /><path d="m3 12 9 4.5 9-4.5M3 16.5 12 21l9-4.5" /></svg>`;
+const MAPPED_FILE_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h9l4 4v12H6Z" /><path d="M15 4v4h4" /></svg>`;
 const STAR_ICON = `<svg class="favorite-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.7 2.85 5.78 6.38.93-4.62 4.5 1.09 6.35L12 17.25l-5.7 3 1.09-6.35-4.62-4.5 6.38-.93L12 2.7Z" /></svg>`;
 const COPY_ICON = `<svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="11" height="12" rx="1.5" /><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v10A1.5 1.5 0 0 0 5.5 17H8" /></svg>`;
 const CARD_PLACEHOLDER_ICON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5h14v15H5z" /><path d="M8 8h8M8 11.5h8M8 15h5" /></svg>`;
@@ -362,6 +364,8 @@ const state = {
   items: [],
   tree: [],
   folderMap: new Map(),
+  collections: [],
+  collectionMap: new Map(),
   expanded: new Set(),
   fileCount: 0,
   requestGeneration: 0,
@@ -403,6 +407,14 @@ const state = {
   creatingEntry: false,
   contextFolderPath: "",
   contextItems: [],
+  contextCollectionKey: "",
+  contextCollectionSource: null,
+  collectionModalMode: "create",
+  collectionEditKey: "",
+  collectionDraftSources: [],
+  collectionPickerExpanded: new Set(),
+  collectionSaving: false,
+  quickAddSources: [],
   batchMode: false,
   batchSelection: new Set(),
   pendingOperation: "",
@@ -1490,7 +1502,6 @@ function positionContextMenu(event, mode) {
   const rect = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(6, Math.min(event.clientX, window.innerWidth - rect.width - 6))}px`;
   menu.style.top = `${Math.max(6, Math.min(event.clientY, window.innerHeight - rect.height - 6))}px`;
-  menu.querySelector("button:not([hidden])")?.focus();
 }
 
 function showFolderContextMenu(event, folderPath = "") {
@@ -1509,8 +1520,14 @@ function showFolderContextMenu(event, folderPath = "") {
   copyLabel.textContent = folderPath ? t("复制文件夹 Wildcard") : t("复制根目录 Wildcard");
   exportLabel.textContent = folderPath ? t("导出此文件夹提示词") : t("导出根目录全部提示词");
   generateLabel.textContent = folderPath ? t("批量生成此文件夹示例图") : t("批量生成全部示例图");
-  menu.querySelectorAll('[data-context-action="create"], [data-context-action="wildcard"], [data-context-action="export"], [data-context-action="generate"]').forEach((item) => {
+  menu.querySelectorAll('[data-context-collection], [data-context-collection-source]').forEach((item) => {
+    item.hidden = true;
+  });
+  menu.querySelectorAll('[data-context-action="create"], [data-context-action="collection-create"], [data-context-action="wildcard"], [data-context-action="export"], [data-context-action="generate"]').forEach((item) => {
     item.hidden = false;
+  });
+  menu.querySelectorAll('[data-context-add-collection]').forEach((item) => {
+    item.hidden = !folderPath;
   });
   menu.querySelectorAll("[data-context-prompt]").forEach((item) => {
     item.hidden = true;
@@ -1522,6 +1539,34 @@ function showFolderContextMenu(event, folderPath = "") {
   menu.querySelector('[data-context-action="operation-move"] span').textContent = t("移动到…");
   menu.querySelector('[data-context-action="operation-delete"] span').textContent = t("删除");
   positionContextMenu(event, "folder");
+}
+
+function showCollectionContextMenu(event, collectionKey) {
+  event.preventDefault();
+  event.stopPropagation();
+  state.contextCollectionKey = collectionKey;
+  state.contextCollectionSource = null;
+  const menu = $("folder-context-menu");
+  menu.querySelectorAll("button, .context-menu-separator").forEach((item) => {
+    item.hidden = !item.hasAttribute("data-context-collection");
+  });
+  positionContextMenu(event, "collection");
+}
+
+function showCollectionSourceContextMenu(event, collectionKey, source) {
+  event.preventDefault();
+  event.stopPropagation();
+  state.contextCollectionKey = collectionKey;
+  state.contextCollectionSource = { ...source };
+  const menu = $("folder-context-menu");
+  menu.querySelectorAll("button, .context-menu-separator").forEach((item) => {
+    item.hidden = !item.hasAttribute("data-context-collection-source");
+  });
+  const revealBtn = menu.querySelector('[data-context-action="collection-source-reveal"]');
+  if (revealBtn) {
+    revealBtn.hidden = !(source.type === "folder" && !source.missing);
+  }
+  positionContextMenu(event, "collection-source");
 }
 
 function showPromptContextMenu(event, key) {
@@ -1540,8 +1585,11 @@ function showPromptContextMenu(event, key) {
   }
   const count = state.contextItems.length;
   const menu = $("folder-context-menu");
-  menu.querySelectorAll('[data-context-action="create"], [data-context-action="rename"], [data-context-action="wildcard"], [data-context-action="export"], [data-context-action="generate"]').forEach((item) => {
+  menu.querySelectorAll('[data-context-collection], [data-context-collection-source], [data-context-action="create"], [data-context-action="collection-create"], [data-context-action="rename"], [data-context-action="wildcard"], [data-context-action="export"], [data-context-action="generate"]').forEach((item) => {
     item.hidden = true;
+  });
+  menu.querySelectorAll("[data-context-add-collection]").forEach((item) => {
+    item.hidden = false;
   });
   menu.querySelectorAll("[data-context-prompt]").forEach((item) => {
     item.hidden = false;
@@ -3278,6 +3326,681 @@ function getFolderDisplayPath(path) {
     .join("/");
 }
 
+function applyCollectionsList(collections) {
+  state.collections = Array.isArray(collections) ? collections : [];
+  state.collectionMap.clear();
+  for (const col of state.collections) {
+    if (col?.key) state.collectionMap.set(col.key, col);
+  }
+}
+
+function buildCollectionsFragment() {
+  const fragment = document.createDocumentFragment();
+  for (const col of state.collections) {
+    const wrapper = document.createElement("div");
+    wrapper.className = "tree-node";
+
+    const rowBox = document.createElement("div");
+    rowBox.className = "tree-row-container";
+
+    const sources = Array.isArray(col.sources) ? col.sources : [];
+    const hasChildren = sources.length > 0;
+    const expanded = state.expanded.has(col.key);
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = `tree-toggle${hasChildren ? "" : " empty"}${expanded ? " expanded" : ""}`;
+    toggle.dataset.collectionToggle = col.key;
+    toggle.title = expanded ? t("折叠分类") : t("展开分类");
+    toggle.setAttribute("aria-label", toggle.title);
+    toggle.setAttribute("aria-expanded", String(expanded));
+    toggle.innerHTML = CHEVRON_ICON;
+
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = `tree-row${state.prefix === col.key ? " active" : ""}`;
+    row.dataset.collectionKey = col.key;
+    row.title = `${col.name} (${col.wildcard_syntax})`;
+
+    const icon = document.createElement("span");
+    icon.className = "folder-icon collection-icon";
+    icon.innerHTML = COLLECTION_ICON;
+
+    const name = document.createElement("span");
+    name.className = "tree-name";
+    name.textContent = col.name;
+
+    const count = document.createElement("span");
+    count.className = "folder-count";
+    count.textContent = numberFormatter.format(col.file_count || 0);
+
+    row.append(icon, name, count);
+    rowBox.append(toggle, row);
+    wrapper.appendChild(rowBox);
+
+    if (hasChildren && expanded) {
+      const children = document.createElement("div");
+      children.className = "tree-children";
+      for (const src of sources) {
+        const srcNode = document.createElement("div");
+        srcNode.className = "tree-node";
+
+        const srcBox = document.createElement("div");
+        srcBox.className = "tree-row-container";
+
+        const srcToggle = document.createElement("span");
+        srcToggle.className = "tree-toggle empty";
+        srcToggle.setAttribute("aria-hidden", "true");
+        srcToggle.innerHTML = CHEVRON_ICON;
+
+        const srcRow = document.createElement("button");
+        srcRow.type = "button";
+        srcRow.className = `tree-row collection-source-row${src.missing ? " is-missing" : ""}`;
+        srcRow.dataset.collectionParent = col.key;
+        srcRow.dataset.sourceType = src.type;
+        srcRow.dataset.sourceKey = src.key;
+        srcRow.title = src.display_path || src.key;
+
+        const sIcon = document.createElement("span");
+        sIcon.className = `folder-icon${src.type === "collection" ? " collection-icon" : ""}`;
+        sIcon.innerHTML = src.type === "collection"
+          ? COLLECTION_ICON
+          : src.type === "file"
+            ? MAPPED_FILE_ICON
+            : FOLDER_ICON;
+
+        const sName = document.createElement("span");
+        sName.className = "tree-name";
+        const leafLabel = src.name || String(src.display_path || src.key).split("/").filter(Boolean).pop() || src.key;
+        sName.textContent = src.type === "collection" ? `@${leafLabel.replace(/^@+/, "")}` : leafLabel;
+
+        srcRow.append(sIcon, sName);
+        if (src.missing) {
+          const badge = document.createElement("span");
+          badge.className = "collection-missing-badge";
+          badge.textContent = t("已失效");
+          srcRow.appendChild(badge);
+        } else {
+          const sCount = document.createElement("span");
+          sCount.className = "folder-count";
+          sCount.textContent = numberFormatter.format(src.file_count || 0);
+          srcRow.appendChild(sCount);
+        }
+
+        srcBox.append(srcToggle, srcRow);
+        srcNode.appendChild(srcBox);
+        children.appendChild(srcNode);
+      }
+      wrapper.appendChild(children);
+    }
+
+    fragment.appendChild(wrapper);
+  }
+  return fragment;
+}
+
+function updateCollectionWildcardPreview() {
+  const raw = ($("collection-name-input")?.value || "").trim().replace(/^@+/, "").trim();
+  const normalized = raw.replace(/\s+/g, "-").toLowerCase();
+  $("collection-wildcard-preview").textContent = normalized
+    ? `__@${normalized}__`
+    : "__@合集名__";
+}
+
+function isSourceSelected(type, key) {
+  return state.collectionDraftSources.some((s) => s.type === type && s.key === key);
+}
+
+function getSelectedFolderSet() {
+  return new Set(
+    state.collectionDraftSources
+      .filter((s) => s.type === "folder")
+      .map((s) => s.key),
+  );
+}
+
+function getFolderCheckState(folderPath, selectedFolders) {
+  if (selectedFolders.has(folderPath)) return "checked";
+  const parts = folderPath.split("/");
+  for (let i = 1; i < parts.length; i += 1) {
+    if (selectedFolders.has(parts.slice(0, i).join("/"))) return "checked";
+  }
+  const prefix = `${folderPath}/`;
+  for (const key of selectedFolders) {
+    if (key.startsWith(prefix)) return "indeterminate";
+  }
+  return "unchecked";
+}
+
+function collapseFullAncestors(selectedFolders, startPath) {
+  const parts = startPath.split("/");
+  for (let i = parts.length - 1; i >= 1; i -= 1) {
+    const parentPath = parts.slice(0, i).join("/");
+    const parentNode = state.folderMap.get(parentPath);
+    const children = parentNode?.children || [];
+    if (!children.length) continue;
+    const allChildrenSelected = children.every((child) => selectedFolders.has(child.path));
+    if (!allChildrenSelected) break;
+    const childSum = children.reduce((acc, child) => acc + Number(child.file_count || 0), 0);
+    if (Number(parentNode.file_count || 0) !== childSum) break;
+    for (const child of children) selectedFolders.delete(child.path);
+    selectedFolders.add(parentPath);
+  }
+}
+
+function toggleFolderDraftSource(targetPath, checked) {
+  const selectedFolders = getSelectedFolderSet();
+  const prefix = `${targetPath}/`;
+
+  if (checked) {
+    for (const key of [...selectedFolders]) {
+      if (key.startsWith(prefix)) selectedFolders.delete(key);
+    }
+    const parts = targetPath.split("/");
+    let coveredByAncestor = false;
+    for (let i = 1; i < parts.length; i += 1) {
+      if (selectedFolders.has(parts.slice(0, i).join("/"))) {
+        coveredByAncestor = true;
+        break;
+      }
+    }
+    if (!coveredByAncestor) {
+      selectedFolders.add(targetPath);
+      collapseFullAncestors(selectedFolders, targetPath);
+    }
+  } else {
+    selectedFolders.delete(targetPath);
+    for (const key of [...selectedFolders]) {
+      if (key.startsWith(prefix)) selectedFolders.delete(key);
+    }
+    // If an ancestor was selected, split it into sibling branches excluding targetPath.
+    const parts = targetPath.split("/");
+    let selectedAncestorIndex = -1;
+    for (let i = 1; i < parts.length; i += 1) {
+      if (selectedFolders.has(parts.slice(0, i).join("/"))) {
+        selectedAncestorIndex = i;
+        break;
+      }
+    }
+    if (selectedAncestorIndex > 0) {
+      selectedFolders.delete(parts.slice(0, selectedAncestorIndex).join("/"));
+      for (let i = selectedAncestorIndex; i < parts.length; i += 1) {
+        const curPath = parts.slice(0, i).join("/");
+        const excludeChildPath = parts.slice(0, i + 1).join("/");
+        const curNode = state.folderMap.get(curPath);
+        for (const child of curNode?.children || []) {
+          if (child.path !== excludeChildPath) selectedFolders.add(child.path);
+        }
+      }
+    }
+  }
+
+  // Rebuild draft sources preserving non-folder items and existing folder order.
+  const kept = [];
+  const addedFolders = new Set();
+  for (const src of state.collectionDraftSources) {
+    if (src.type !== "folder") {
+      kept.push(src);
+    } else if (selectedFolders.has(src.key)) {
+      kept.push(src);
+      addedFolders.add(src.key);
+    }
+  }
+  for (const folderKey of selectedFolders) {
+    if (!addedFolders.has(folderKey)) {
+      kept.push({ type: "folder", key: folderKey });
+    }
+  }
+  state.collectionDraftSources = kept;
+  renderCollectionSelectedList();
+  renderCollectionPicker();
+}
+
+function toggleDraftSource(type, key, checked) {
+  if (type === "folder") {
+    toggleFolderDraftSource(key, checked);
+    return;
+  }
+  const exists = isSourceSelected(type, key);
+  if (checked && !exists) {
+    state.collectionDraftSources.push({ type, key });
+  } else if (!checked && exists) {
+    state.collectionDraftSources = state.collectionDraftSources.filter(
+      (s) => !(s.type === type && s.key === key),
+    );
+  }
+  renderCollectionSelectedList();
+}
+
+function sourceDisplayLabel(src) {
+  if (src.type === "folder") {
+    return getFolderDisplayPath(src.key) || src.key;
+  }
+  if (src.type === "collection") {
+    const col = state.collectionMap.get(src.key);
+    return col ? `@${col.name}` : src.key;
+  }
+  return src.key;
+}
+
+function renderCollectionSelectedList() {
+  const list = $("collection-selected-list");
+  if (!list) return;
+  list.innerHTML = "";
+  const sources = state.collectionDraftSources;
+  $("collection-selected-summary").textContent = t("已选 {count} 个来源", { count: sources.length });
+  if (!sources.length) {
+    const empty = document.createElement("p");
+    empty.className = "collection-empty-hint";
+    empty.textContent = t("请从左侧勾选要包含的目录或合集");
+    list.appendChild(empty);
+    return;
+  }
+  const kindLabels = { folder: t("目录"), file: t("卡片"), collection: t("合集") };
+  sources.forEach((src, index) => {
+    const row = document.createElement("div");
+    row.className = "collection-selected-row";
+
+    const kind = document.createElement("span");
+    kind.className = "selected-kind";
+    kind.textContent = kindLabels[src.type] || src.type;
+
+    const label = document.createElement("span");
+    label.className = "selected-path";
+    const colObj = state.collectionMap.get(state.collectionEditKey);
+    const meta = colObj?.sources?.find((s) => s.type === src.type && s.key === src.key);
+    const text = meta?.display_path || sourceDisplayLabel(src);
+    label.textContent = text;
+    label.title = text;
+
+    const actions = document.createElement("div");
+    actions.className = "selected-actions";
+
+    const up = document.createElement("button");
+    up.type = "button";
+    up.textContent = "↑";
+    up.title = t("上移");
+    up.disabled = index === 0;
+    up.addEventListener("click", () => {
+      if (index <= 0) return;
+      [sources[index - 1], sources[index]] = [sources[index], sources[index - 1]];
+      renderCollectionSelectedList();
+    });
+
+    const down = document.createElement("button");
+    down.type = "button";
+    down.textContent = "↓";
+    down.title = t("下移");
+    down.disabled = index === sources.length - 1;
+    down.addEventListener("click", () => {
+      if (index >= sources.length - 1) return;
+      [sources[index], sources[index + 1]] = [sources[index + 1], sources[index]];
+      renderCollectionSelectedList();
+    });
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "×";
+    remove.title = t("移除");
+    remove.addEventListener("click", () => {
+      state.collectionDraftSources.splice(index, 1);
+      renderCollectionSelectedList();
+      renderCollectionPicker();
+    });
+
+    actions.append(up, down, remove);
+    row.append(kind, label, actions);
+    list.appendChild(row);
+  });
+}
+
+function renderCollectionPicker() {
+  const container = $("collection-picker-tree");
+  if (!container) return;
+  const query = ($("collection-picker-search")?.value || "").trim().toLowerCase();
+  const scrollTop = container.scrollTop;
+  container.innerHTML = "";
+  const fragment = document.createDocumentFragment();
+
+  const otherCollections = state.collections.filter(
+    (c) => c.key !== state.collectionEditKey
+      && (!query || c.name.toLowerCase().includes(query) || c.key.includes(query)),
+  );
+  if (otherCollections.length) {
+    const group = document.createElement("div");
+    group.className = "collection-picker-group-label";
+    group.textContent = t("虚拟合集");
+    fragment.appendChild(group);
+    for (const col of otherCollections) {
+      const nodeEl = document.createElement("div");
+      nodeEl.className = "tree-node";
+      const rowBox = document.createElement("div");
+      rowBox.className = "tree-row-container";
+
+      const spacer = document.createElement("span");
+      spacer.className = "tree-toggle empty";
+      spacer.innerHTML = CHEVRON_ICON;
+
+      const label = document.createElement("label");
+      label.className = "collection-picker-row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = isSourceSelected("collection", col.key);
+      cb.addEventListener("change", () => toggleDraftSource("collection", col.key, cb.checked));
+
+      const icon = document.createElement("span");
+      icon.className = "folder-icon collection-icon";
+      icon.innerHTML = COLLECTION_ICON;
+
+      const span = document.createElement("span");
+      span.className = "tree-name";
+      span.textContent = `@${col.name}`;
+      span.title = col.wildcard_syntax;
+
+      const cnt = document.createElement("span");
+      cnt.className = "folder-count";
+      cnt.textContent = numberFormatter.format(col.file_count || 0);
+
+      label.append(cb, icon, span, cnt);
+      rowBox.append(spacer, label);
+      nodeEl.appendChild(rowBox);
+      fragment.appendChild(nodeEl);
+    }
+  }
+
+  const nodeMatchesQuery = (node) => {
+    if (!query) return true;
+    if (node.name.toLowerCase().includes(query) || node.path.toLowerCase().includes(query)) {
+      return true;
+    }
+    return Array.isArray(node.children) && node.children.some(nodeMatchesQuery);
+  };
+
+  const selectedFolders = getSelectedFolderSet();
+
+  const buildFolderNodes = (nodes) => {
+    const frag = document.createDocumentFragment();
+    for (const node of nodes) {
+      if (query && !nodeMatchesQuery(node)) continue;
+      const wrapper = document.createElement("div");
+      wrapper.className = "tree-node";
+
+      const rowBox = document.createElement("div");
+      rowBox.className = "tree-row-container";
+
+      const visibleChildren = Array.isArray(node.children)
+        ? (query ? node.children.filter(nodeMatchesQuery) : node.children)
+        : [];
+      const hasChildren = visibleChildren.length > 0;
+      const expanded = query ? hasChildren : state.collectionPickerExpanded.has(node.path);
+
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = `tree-toggle${hasChildren ? "" : " empty"}${expanded ? " expanded" : ""}`;
+      toggle.title = expanded ? t("折叠分类") : t("展开分类");
+      toggle.setAttribute("aria-label", toggle.title);
+      toggle.setAttribute("aria-expanded", String(expanded));
+      toggle.innerHTML = CHEVRON_ICON;
+      if (hasChildren) {
+        toggle.addEventListener("click", (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (state.collectionPickerExpanded.has(node.path)) {
+            state.collectionPickerExpanded.delete(node.path);
+          } else {
+            state.collectionPickerExpanded.add(node.path);
+          }
+          renderCollectionPicker();
+        });
+      }
+
+      const label = document.createElement("label");
+      label.className = "collection-picker-row";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      const checkState = getFolderCheckState(node.path, selectedFolders);
+      cb.checked = checkState === "checked";
+      cb.indeterminate = checkState === "indeterminate";
+      cb.addEventListener("change", () => toggleDraftSource("folder", node.path, cb.checked));
+
+      const icon = document.createElement("span");
+      icon.className = "folder-icon";
+      icon.innerHTML = FOLDER_ICON;
+
+      const span = document.createElement("span");
+      span.className = "tree-name";
+      span.textContent = node.name;
+      span.title = node.path;
+
+      const cnt = document.createElement("span");
+      cnt.className = "folder-count";
+      cnt.textContent = numberFormatter.format(node.file_count || 0);
+
+      label.append(cb, icon, span, cnt);
+      rowBox.append(toggle, label);
+      wrapper.appendChild(rowBox);
+
+      if (hasChildren && expanded) {
+        const childrenEl = document.createElement("div");
+        childrenEl.className = "tree-children";
+        childrenEl.appendChild(buildFolderNodes(visibleChildren));
+        wrapper.appendChild(childrenEl);
+      }
+
+      frag.appendChild(wrapper);
+    }
+    return frag;
+  };
+
+  if (otherCollections.length) {
+    const folderGroup = document.createElement("div");
+    folderGroup.className = "collection-picker-group-label";
+    folderGroup.textContent = t("文件夹树");
+    fragment.appendChild(folderGroup);
+  }
+  fragment.appendChild(buildFolderNodes(state.tree));
+  container.appendChild(fragment);
+  container.scrollTop = scrollTop;
+}
+
+function openCollectionModal(mode = "create", collectionKey = "", initialSources = null) {
+  state.collectionModalMode = mode;
+  state.collectionEditKey = mode === "edit" ? collectionKey : "";
+  const existing = mode === "edit" ? state.collectionMap.get(collectionKey) : null;
+  $("collection-modal-title").textContent = mode === "edit" ? t("编辑虚拟合集") : t("新建虚拟合集");
+  $("collection-name-input").value = existing ? existing.name : "";
+  $("collection-dedupe-input").checked = existing ? existing.dedupe !== false : true;
+  $("collection-picker-search").value = "";
+  $("collection-modal-status").textContent = "";
+  state.collectionPickerExpanded = new Set();
+  state.collectionDraftSources = existing
+    ? (existing.sources || []).map((s) => ({ type: s.type, key: s.key }))
+    : (Array.isArray(initialSources) ? initialSources.map((s) => ({ type: s.type, key: s.key })) : []);
+  updateCollectionWildcardPreview();
+  renderCollectionPicker();
+  renderCollectionSelectedList();
+  $("collection-modal").hidden = false;
+  document.body.classList.add("modal-open");
+  $("collection-name-input").focus();
+}
+
+function syncModalOpenClass() {
+  if (
+    $("add-prompt-modal").hidden
+    && $("folder-create-modal").hidden
+    && $("import-prompts-modal").hidden
+    && $("operation-modal").hidden
+    && $("confirm-modal").hidden
+    && $("collection-modal").hidden
+    && $("collection-quick-add-modal").hidden
+  ) {
+    document.body.classList.remove("modal-open");
+  }
+}
+
+function closeCollectionModal(force = false) {
+  if (state.collectionSaving && force !== true) return;
+  $("collection-modal").hidden = true;
+  syncModalOpenClass();
+}
+
+async function submitCollectionModal(event) {
+  event.preventDefault();
+  if (state.collectionSaving) return;
+  const name = $("collection-name-input").value.trim();
+  const dedupe = $("collection-dedupe-input").checked;
+  const sources = state.collectionDraftSources.map((s) => ({ type: s.type, key: s.key }));
+  const statusEl = $("collection-modal-status");
+  if (!name) {
+    statusEl.textContent = t("请输入虚拟合集名称");
+    $("collection-name-input").focus();
+    return;
+  }
+  state.collectionSaving = true;
+  $("collection-modal-save").disabled = true;
+  statusEl.textContent = "";
+  try {
+    const isEdit = state.collectionModalMode === "edit";
+    const route = isEdit ? "/pm4a/api/collections/update" : "/pm4a/api/collections/create";
+    const body = isEdit
+      ? { key: state.collectionEditKey, name, sources, dedupe }
+      : { name, sources, dedupe };
+    const data = await api(route, { method: "POST", body: JSON.stringify(body) });
+    applyCollectionsList(data.collections || []);
+    const createdOrUpdated = data.collection;
+    if (isEdit && state.prefix === state.collectionEditKey && createdOrUpdated?.key) {
+      state.prefix = createdOrUpdated.key;
+      persistPrefix();
+    }
+    closeCollectionModal(true);
+    if (state.batchMode) setBatchMode(false);
+    if (createdOrUpdated?.key && (state.prefix === createdOrUpdated.key || !isEdit)) {
+      await selectFolder(createdOrUpdated.key);
+    } else {
+      renderTree();
+      renderBreadcrumbs();
+    }
+    toast(
+      isEdit
+        ? t("已保存虚拟合集：{name}", { name: createdOrUpdated?.name || name })
+        : t("已创建虚拟合集：{name}", { name: createdOrUpdated?.name || name }),
+      "success",
+    );
+  } catch (error) {
+    statusEl.textContent = error.message || String(error);
+  } finally {
+    state.collectionSaving = false;
+    $("collection-modal-save").disabled = false;
+  }
+}
+
+async function copyCollectionWildcard(key) {
+  const col = state.collectionMap.get(key);
+  const wildcard = col?.wildcard_syntax || `__${key}__`;
+  try {
+    await writeClipboardText(wildcard);
+    toast(t("已复制合集 Wildcard：{wildcard}", { wildcard }), "success");
+  } catch (error) {
+    toast(t("复制失败：{error}", { error: error.message || error }), "error");
+  }
+}
+
+async function deleteCollectionWithConfirm(key) {
+  const col = state.collectionMap.get(key);
+  if (!col) return;
+  const ok = await openConfirmModal({
+    title: t("删除虚拟合集"),
+    message: t("确定删除虚拟合集“{name}”？仅删除映射关系，不会删除任何源提示词文件。", { name: col.name }),
+    confirmText: t("删除"),
+  });
+  if (!ok) return;
+  try {
+    const data = await api("/pm4a/api/collections/delete", {
+      method: "POST",
+      body: JSON.stringify({ key }),
+    });
+    applyCollectionsList(data.collections || []);
+    state.expanded.delete(key);
+    persistExpanded();
+    if (state.prefix === key) {
+      await selectFolder("");
+    } else {
+      renderTree();
+    }
+    toast(t("已删除虚拟合集：{name}", { name: col.name }), "success");
+  } catch (error) {
+    toast(t("删除失败：{error}", { error: error.message || error }), "error");
+  }
+}
+
+async function removeSourceFromCollectionAction(colKey, source) {
+  if (!colKey || !source) return;
+  try {
+    const data = await api("/pm4a/api/collections/sources/remove", {
+      method: "POST",
+      body: JSON.stringify({ key: colKey, type: source.type, source_key: source.key }),
+    });
+    applyCollectionsList(data.collections || []);
+    renderTree();
+    if (state.prefix === colKey) await resetAndLoadList();
+    toast(t("已从虚拟合集移除"), "success");
+  } catch (error) {
+    toast(t("移除失败：{error}", { error: error.message || error }), "error");
+  }
+}
+
+function openCollectionQuickAddModal(sources) {
+  state.quickAddSources = (sources || []).map((s) => ({ type: s.type, key: s.key }));
+  if (!state.quickAddSources.length) return;
+  $("collection-quick-add-summary").textContent = t("已选择 {count} 项", { count: state.quickAddSources.length });
+  const list = $("collection-quick-add-list");
+  list.innerHTML = "";
+  if (!state.collections.length) {
+    const hint = document.createElement("p");
+    hint.className = "collection-empty-hint";
+    hint.textContent = t("尚无虚拟合集，可先新建并加入");
+    list.appendChild(hint);
+  } else {
+    for (const col of state.collections) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "collection-quick-add-btn";
+      const name = document.createElement("span");
+      name.textContent = `${col.name} (${col.wildcard_syntax})`;
+      const cnt = document.createElement("span");
+      cnt.className = "folder-count";
+      cnt.textContent = numberFormatter.format(col.file_count || 0);
+      btn.append(name, cnt);
+      btn.addEventListener("click", () => void quickAddToCollection(col.key));
+      list.appendChild(btn);
+    }
+  }
+  $("collection-quick-add-modal").hidden = false;
+  document.body.classList.add("modal-open");
+}
+
+function closeCollectionQuickAddModal() {
+  $("collection-quick-add-modal").hidden = true;
+  syncModalOpenClass();
+}
+
+async function quickAddToCollection(colKey) {
+  try {
+    const data = await api("/pm4a/api/collections/sources/add", {
+      method: "POST",
+      body: JSON.stringify({ key: colKey, sources: state.quickAddSources }),
+    });
+    applyCollectionsList(data.collections || []);
+    closeCollectionQuickAddModal();
+    if (state.batchMode) setBatchMode(false);
+    renderTree();
+    if (state.prefix === colKey) await resetAndLoadList();
+    toast(t("已添加到虚拟合集：{name}", { name: data.collection?.name || colKey }), "success");
+  } catch (error) {
+    toast(t("添加失败：{error}", { error: error.message || error }), "error");
+  }
+}
+
 function renderTree() {
   const tree = $("folder-tree");
   tree.innerHTML = "";
@@ -3336,6 +4059,9 @@ function renderTree() {
     return fragment;
   };
 
+  if (state.collections.length) {
+    tree.appendChild(buildCollectionsFragment());
+  }
   tree.appendChild(walk(state.tree));
   $("btn-all-prompts").classList.toggle("active", state.prefix === "");
 }
@@ -3356,6 +4082,16 @@ function renderBreadcrumbs() {
 
   appendCrumb(t("全部提示词"), "", !state.prefix);
   if (!state.prefix) return;
+
+  if (state.collectionMap.has(state.prefix)) {
+    const col = state.collectionMap.get(state.prefix);
+    const separator = document.createElement("span");
+    separator.className = "breadcrumb-separator";
+    separator.textContent = "/";
+    crumbs.appendChild(separator);
+    appendCrumb(`@${col.name}`, col.key, true);
+    return;
+  }
 
   const parts = state.prefix.split("/");
   let path = "";
@@ -3441,8 +4177,9 @@ async function loadTree() {
     state.fileCount = data.file_count || 0;
     state.folderMap.clear();
     indexTree(state.tree);
+    applyCollectionsList(data.collections || []);
 
-    if (state.prefix && !state.folderMap.has(state.prefix)) {
+    if (state.prefix && !state.folderMap.has(state.prefix) && !state.collectionMap.has(state.prefix)) {
       state.prefix = "";
       persistPrefix();
     }
@@ -5947,24 +6684,100 @@ function setupEventHandlers() {
       renderTree();
       return;
     }
+    const colToggle = event.target.closest("[data-collection-toggle]");
+    if (colToggle) {
+      event.stopPropagation();
+      const key = colToggle.dataset.collectionToggle;
+      if (state.expanded.has(key)) state.expanded.delete(key);
+      else state.expanded.add(key);
+      persistExpanded();
+      renderTree();
+      return;
+    }
+    const srcRow = event.target.closest("[data-source-key]");
+    if (srcRow) {
+      const srcType = srcRow.dataset.sourceType;
+      const srcKey = srcRow.dataset.sourceKey;
+      if (srcRow.classList.contains("is-missing")) return;
+      if (srcType === "folder") {
+        expandFolderPath(srcKey);
+        selectFolder(srcKey);
+      } else if (srcType === "collection") {
+        selectFolder(srcKey);
+      } else if (srcType === "file") {
+        selectPrompt(srcKey);
+      }
+      return;
+    }
+    const colRow = event.target.closest("[data-collection-key]");
+    if (colRow) {
+      selectFolder(colRow.dataset.collectionKey);
+      return;
+    }
     const row = event.target.closest("[data-folder-path]");
     if (row) selectFolder(row.dataset.folderPath);
   });
 
   $("folder-tree").addEventListener("contextmenu", (event) => {
+    const srcRow = event.target.closest("[data-source-key]");
+    if (srcRow) {
+      showCollectionSourceContextMenu(event, srcRow.dataset.collectionParent, {
+        type: srcRow.dataset.sourceType,
+        key: srcRow.dataset.sourceKey,
+        missing: srcRow.classList.contains("is-missing"),
+      });
+      return;
+    }
+    const colRow = event.target.closest("[data-collection-key]");
+    if (colRow) {
+      showCollectionContextMenu(event, colRow.dataset.collectionKey);
+      return;
+    }
     const row = event.target.closest("[data-folder-path]");
     showFolderContextMenu(event, row?.dataset.folderPath || "");
   });
   $("btn-all-prompts").addEventListener("contextmenu", (event) => {
     showFolderContextMenu(event, "");
   });
+  $("collection-modal-close")?.addEventListener("click", closeCollectionModal);
+  $("collection-modal-cancel")?.addEventListener("click", closeCollectionModal);
+  $("collection-modal-form")?.addEventListener("submit", submitCollectionModal);
+  $("collection-name-input")?.addEventListener("input", updateCollectionWildcardPreview);
+  $("collection-picker-search")?.addEventListener("input", renderCollectionPicker);
+  $("collection-modal")?.addEventListener("click", (event) => {
+    if (event.target === $("collection-modal")) closeCollectionModal();
+  });
+  $("collection-quick-add-close")?.addEventListener("click", closeCollectionQuickAddModal);
+  $("collection-quick-add-cancel")?.addEventListener("click", closeCollectionQuickAddModal);
+  $("collection-quick-add-new")?.addEventListener("click", () => {
+    const pending = state.quickAddSources.map((s) => ({ ...s }));
+    closeCollectionQuickAddModal();
+    openCollectionModal("create", "", pending);
+  });
+  $("collection-quick-add-modal")?.addEventListener("click", (event) => {
+    if (event.target === $("collection-quick-add-modal")) closeCollectionQuickAddModal();
+  });
+
   $("folder-context-menu").addEventListener("click", (event) => {
     const action = event.target.closest("[data-context-action]")?.dataset.contextAction;
     if (!action) return;
     const folderPath = state.contextFolderPath;
     const contextItems = state.contextItems.map((item) => ({ ...item }));
+    const colKey = state.contextCollectionKey;
+    const colSource = state.contextCollectionSource ? { ...state.contextCollectionSource } : null;
     hideFolderContextMenu();
-    if (action === "create") openFolderCreateModal(folderPath);
+    if (action === "collection-create") openCollectionModal("create");
+    else if (action === "collection-edit") openCollectionModal("edit", colKey);
+    else if (action === "collection-wildcard") copyCollectionWildcard(colKey);
+    else if (action === "collection-delete") deleteCollectionWithConfirm(colKey);
+    else if (action === "collection-source-reveal" && colSource?.type === "folder") {
+      expandFolderPath(colSource.key);
+      selectFolder(colSource.key);
+    } else if (action === "collection-source-remove" && colSource) {
+      removeSourceFromCollectionAction(colKey, colSource);
+    } else if (action === "add-to-collection") {
+      openCollectionQuickAddModal(contextItems);
+    } else if (action === "create") openFolderCreateModal(folderPath);
     else if (action === "rename") openFolderRenameModal(folderPath);
     else if (action === "wildcard") copyFolderWildcard(folderPath);
     else if (action === "prompt-wildcard") copyPromptWildcards(contextItems);
@@ -6432,6 +7245,8 @@ function setupEventHandlers() {
     if (event.key === "Escape") {
       hideFolderContextMenu();
       if (!$("confirm-modal").hidden) closeConfirmModal(false);
+      else if (!$("collection-quick-add-modal").hidden) closeCollectionQuickAddModal();
+      else if (!$("collection-modal").hidden) closeCollectionModal();
       else if (!$("operation-modal").hidden) closeOperationModal();
       else if (!$("folder-create-modal").hidden) closeFolderCreateModal();
       else if (!$("generation-settings-modal").hidden) closeGenerationSettings();
@@ -6443,7 +7258,7 @@ function setupEventHandlers() {
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
-      if (!$("generation-settings-modal").hidden || !$("generation-confirm-modal").hidden || !$("generation-batch-modal").hidden || !$("add-prompt-modal").hidden || !$("import-prompts-modal").hidden || !$("folder-create-modal").hidden || !$("operation-modal").hidden || !$("confirm-modal").hidden || !$("detail-modal").hidden) return;
+      if (!$("generation-settings-modal").hidden || !$("generation-confirm-modal").hidden || !$("generation-batch-modal").hidden || !$("add-prompt-modal").hidden || !$("import-prompts-modal").hidden || !$("folder-create-modal").hidden || !$("operation-modal").hidden || !$("collection-modal").hidden || !$("collection-quick-add-modal").hidden || !$("confirm-modal").hidden || !$("detail-modal").hidden) return;
       event.preventDefault();
       $("search").focus();
       $("search").select();
