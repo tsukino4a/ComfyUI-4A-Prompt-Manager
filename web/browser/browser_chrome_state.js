@@ -12,6 +12,7 @@ export const LEGACY_CHROME_KEYS = {
   browserMode: "pm4a_browser_mode",
   sortMode: "pm4a_browser_sort_mode",
   sendMode: "pm4a_browser_send_mode",
+  dragMode: "pm4a_browser_drag_mode",
   expanded: "pm4a_browser_expanded",
   prefix: "pm4a_browser_prefix",
 };
@@ -30,6 +31,7 @@ export function defaultChromeState() {
     browserMode: "comfy",
     sortMode: "path:asc",
     sendMode: "append",
+    dragMode: "image",
     expanded: [],
   };
 }
@@ -50,6 +52,7 @@ export function normalizeChromeState(raw) {
     browserMode: source.browserMode === "nai" ? "nai" : "comfy",
     sortMode: SORT_MODES.has(source.sortMode) ? source.sortMode : defaults.sortMode,
     sendMode: source.sendMode === "replace" ? "replace" : "append",
+    dragMode: source.dragMode === "card" ? "card" : "image",
     expanded,
   };
 }
@@ -150,6 +153,7 @@ export function readLegacyChromeState(storage) {
     browserMode: readStorageItem(storage, LEGACY_CHROME_KEYS.browserMode) || "comfy",
     sortMode: readStorageItem(storage, LEGACY_CHROME_KEYS.sortMode) || "path:asc",
     sendMode: readStorageItem(storage, LEGACY_CHROME_KEYS.sendMode) || "append",
+    dragMode: readStorageItem(storage, LEGACY_CHROME_KEYS.dragMode) || "image",
     expanded,
   });
 }

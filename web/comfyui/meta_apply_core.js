@@ -4,6 +4,8 @@ import {
   readImagePromptDocument,
   sanitizeRawMetadata,
 } from "/pm4a/static/image_prompt_metadata.js";
+import { buildPromptDocumentFromCardEntry } from "/pm4a/static/card_metadata.js";
+import { fetchImageFile } from "/pm4a/static/image_drop.js";
 import { getLocale, pm4aFetch, t } from "./i18n.js";
 import { resolveTargetSchedulers } from "./send_target.js";
 import { setWidgetValue } from "./widget_utils.js";
@@ -90,6 +92,55 @@ export async function readImagePromptSnapshot(file) {
     metadata: displayMetadata,
     document: snapshotDocument,
     promptJson: JSON.stringify(snapshotDocument),
+  };
+}
+
+export async function readLibraryCardSnapshot(cardPayload) {
+  const key = String(cardPayload?.key || "").trim();
+  const entryPath = String(
+    cardPayload?.entryUrl || (key ? `/pm4a/api/entry?key=${encodeURIComponent(key)}` : ""),
+  ).trim();
+  if (!entryPath) throw new Error(t("卡片中没有可应用的内容"));
+  const entryUrl = new URL(entryPath, location.href);
+  if (entryUrl.origin !== location.origin) {
+    throw new Error(t("卡片数据读取失败：{status}", { status: 403 }));
+  }
+
+  const response = await pm4aFetch(entryUrl.href, { cache: "no-store" });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload?.success === false || !payload?.entry) {
+    throw new Error(payload?.error || t("卡片数据读取失败：{status}", { status: response.status }));
+  }
+
+  const entry = payload.entry;
+  let file = null;
+  let dimensions = null;
+  const imagePath = String(
+    cardPayload?.imageUrl
+    || (entry.has_image && entry.key ? `/pm4a/api/image?key=${encodeURIComponent(entry.key)}` : ""),
+  ).trim();
+  if (entry.has_image && imagePath) {
+    try {
+      const imageUrl = new URL(imagePath, location.href);
+      if (imageUrl.origin === location.origin) {
+        file = await fetchImageFile(imageUrl, entry.name || cardPayload?.name || "card");
+        dimensions = await readImageDimensions(file);
+      }
+    } catch (_) {
+      // Preview image failure must not block applying card content.
+      file = null;
+      dimensions = null;
+    }
+  }
+
+  const document = buildPromptDocumentFromCardEntry(entry, { dimensions });
+  if (!document) throw new Error(t("卡片中没有可应用的内容"));
+  return {
+    entry,
+    file,
+    metadata: entry,
+    document,
+    promptJson: JSON.stringify(document),
   };
 }
 
@@ -790,10 +841,17 @@ export async function applyAllFromPayload(sourceNode, payload, options = {}) {
   const errors = [];
 
   if (applyPrompt) {
-    try {
-      applied.push(await applyPositiveFromPayload(sourceNode, payload));
-    } catch (error) {
-      errors.push(t("{key}：{error}", { key: t("正面提示词"), error: error.message || error }));
+    const hasPositive = Boolean(
+      (typeof payload?.positive === "string" && payload.positive.trim())
+      || (Array.isArray(payload?.tracks)
+        && payload.tracks.some((track) => typeof track?.text === "string" && track.text.trim())),
+    );
+    if (hasPositive) {
+      try {
+        applied.push(await applyPositiveFromPayload(sourceNode, payload));
+      } catch (error) {
+        errors.push(t("{key}：{error}", { key: t("正面提示词"), error: error.message || error }));
+      }
     }
 
     try {
@@ -825,9 +883,13 @@ export async function applyAllFromPayload(sourceNode, payload, options = {}) {
   }
 
   if (applyParameters) {
-    const paramResult = applyRoutedParameterSettings(sourceNode, payload);
-    applied.push(...paramResult.applied);
-    errors.push(...paramResult.errors);
+    const hasParameters = Object.keys(sparseObject(payload?.parameters)).length > 0;
+    const hasDoubleSample = Object.keys(sparseObject(payload?.double_sample_parameters)).length > 0;
+    if (hasParameters || hasDoubleSample) {
+      const paramResult = applyRoutedParameterSettings(sourceNode, payload);
+      applied.push(...paramResult.applied);
+      errors.push(...paramResult.errors);
+    }
   }
 
   const successText = applied.length

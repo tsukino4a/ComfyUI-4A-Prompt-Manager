@@ -4,6 +4,7 @@ import { parsePromptDocument } from "/pm4a/static/image_prompt_metadata.js";
 import {
   bindOfficialImageDrop,
   imageFileFromTransfer,
+  libraryCardFromTransfer,
   looksLikeImageFile,
 } from "/pm4a/static/image_drop.js";
 import {
@@ -17,6 +18,7 @@ import { configureComfyI18n, t } from "./i18n.js";
 import {
   applyAllFromPayload,
   readImagePromptSnapshot,
+  readLibraryCardSnapshot,
 } from "./meta_apply_core.js";
 import { withSyncedDomWidth } from "./dom_widget_layout.js";
 import { createSendTargetSelect, notify } from "./send_target.js";
@@ -149,9 +151,9 @@ function storedImageReference(node) {
 
 function writeImageReference(node, reference) {
   node.properties = node.properties || {};
-  node.properties[IMAGE_REF_PROPERTY] = reference;
+  node.properties[IMAGE_REF_PROPERTY] = reference || null;
   const widget = imageSlot(node);
-  if (widget) widget.value = imageReferenceLabel(reference);
+  if (widget) widget.value = reference ? imageReferenceLabel(reference) : "";
   node.graph?.change?.();
 }
 
@@ -200,13 +202,13 @@ function setupMetaApplyNode(node) {
   };
   setStatus(t("等待图片"));
 
-  const showStoredPreview = (reference) => {
+  const showStoredPreview = (reference, emptyMessage = "") => {
     const url = buildStoredImageUrl(reference, viewPath());
     if (!url) {
       previewImage.removeAttribute("src");
       previewImage.hidden = true;
       previewEmpty.hidden = false;
-      previewEmpty.textContent = t("选择或拖入预览图");
+      previewEmpty.textContent = emptyMessage || t("选择或拖入预览图");
       return;
     }
     previewImage.src = url;
@@ -255,8 +257,45 @@ function setupMetaApplyNode(node) {
     }
   };
 
+  const applyLibraryCard = async (card) => {
+    const generation = ++applyGeneration;
+    setStatus(t("正在读取并应用卡片内容…"));
+    try {
+      const snapshot = await readLibraryCardSnapshot(card);
+      if (generation !== applyGeneration) return;
+      let reference = null;
+      if (snapshot.file) {
+        try {
+          reference = await uploadInputImage(
+            snapshot.file,
+            (url, init) => api.fetchApi(url, init),
+          );
+        } catch (_) {
+          reference = null;
+        }
+      }
+      if (generation !== applyGeneration) return;
+      writeImageReference(node, reference);
+      showStoredPreview(
+        reference,
+        reference ? "" : t("无示例图 · {name}", { name: snapshot.entry?.name || card.name }),
+      );
+      const result = await applyAllFromPayload(node, snapshot.document, readApplyFlags(node));
+      if (generation !== applyGeneration) return;
+      setStatus(result.message);
+    } catch (error) {
+      if (generation !== applyGeneration) return;
+      setStatus(t(String(error.message || error)));
+    }
+  };
+
   const importTransfer = async (dataTransfer) => {
     try {
+      const libraryCard = libraryCardFromTransfer(dataTransfer);
+      if (libraryCard?.dragMode === "card") {
+        await applyLibraryCard(libraryCard);
+        return true;
+      }
       const file = await imageFileFromTransfer(dataTransfer, { viewPath: viewPath() });
       if (!file) return false;
       await applyImage(file);

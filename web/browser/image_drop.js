@@ -1,14 +1,68 @@
 import { t } from "./i18n.js";
 
 export const COMFY_ASSET_INFO_MIME = "application/x-comfy-asset-info";
+export const PM4A_LIBRARY_CARD_MIME = "application/x-pm4a-library-card";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+const MIME_TO_IMAGE_EXT = Object.freeze({
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/jpg": ".jpg",
+  "image/webp": ".webp",
+  "image/gif": ".gif",
+  "image/bmp": ".bmp",
+  "image/tiff": ".tiff",
+  "image/avif": ".avif",
+});
 
 export function looksLikeImageFile(file) {
   return Boolean(file && (
     file.type?.startsWith("image/")
     || /\.(?:png|jpe?g|webp|gif|bmp|tiff?|avif)$/i.test(file.name || "")
   ));
+}
+
+function hasExplicitNonImageExtension(fileName) {
+  const base = String(fileName || "").trim().replace(/\\/g, "/").split("/").pop() || "";
+  if (!/\.[a-z0-9]{1,8}$/i.test(base)) return false;
+  return !looksLikeImageFile({ name: base });
+}
+
+function resolveFetchedImageName(fileName, contentType) {
+  const base = String(fileName || "").trim().replace(/\\/g, "/").split("/").pop() || "asset";
+  if (looksLikeImageFile({ name: base })) return base;
+  const ext = MIME_TO_IMAGE_EXT[contentType] || "";
+  return ext ? `${base}${ext}` : base;
+}
+
+export function hasLibraryCardTransfer(dataTransfer) {
+  return Array.from(dataTransfer?.types || []).includes(PM4A_LIBRARY_CARD_MIME);
+}
+
+export function libraryCardFromTransfer(dataTransfer) {
+  try {
+    const raw = dataTransfer?.getData?.(PM4A_LIBRARY_CARD_MIME);
+    if (!raw) return null;
+    const value = JSON.parse(raw);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const key = typeof value.key === "string" ? value.key.trim() : "";
+    if (!key) return null;
+    return {
+      version: Number(value.version) || 1,
+      key,
+      name: typeof value.name === "string" && value.name.trim() ? value.name.trim() : key,
+      format: value.format === "txt_wildcard" ? "txt_wildcard" : "json_card",
+      dragMode: value.drag_mode === "card" ? "card" : "image",
+      browserMode: value.browser_mode === "nai" ? "nai" : "comfy",
+      hasImage: Boolean(value.has_image),
+      imageUrl: typeof value.image_url === "string" ? value.image_url.trim() : "",
+      entryUrl: typeof value.entry_url === "string" && value.entry_url.trim()
+        ? value.entry_url.trim()
+        : `/pm4a/api/entry?key=${encodeURIComponent(key)}`,
+    };
+  } catch (_) {
+    return null;
+  }
 }
 
 function parseComfyAssetInfo(raw) {
@@ -28,6 +82,7 @@ export function hasSupportedImageTransfer(dataTransfer) {
     || items.some((item) => item.kind === "file" && item.type?.startsWith("image/"))
     || types.includes("Files")
     || types.includes(COMFY_ASSET_INFO_MIME)
+    || types.includes(PM4A_LIBRARY_CARD_MIME)
     || types.includes("text/uri-list");
 }
 
@@ -55,7 +110,7 @@ async function responseBlobWithinLimit(response) {
 }
 
 export async function fetchImageFile(url, fileName) {
-  if (!looksLikeImageFile({ name: fileName })) {
+  if (hasExplicitNonImageExtension(fileName)) {
     throw new Error(t("拖入的资产不是支持的图片"));
   }
 
@@ -75,7 +130,9 @@ export async function fetchImageFile(url, fileName) {
   }
 
   const blob = await responseBlobWithinLimit(response);
-  const file = new File([blob], fileName || "asset.png", { type: blob.type });
+  const resolvedType = (blob.type || contentType || "").split(";", 1)[0].trim().toLowerCase();
+  const resolvedName = resolveFetchedImageName(fileName, resolvedType);
+  const file = new File([blob], resolvedName, { type: resolvedType || blob.type });
   if (!looksLikeImageFile(file)) throw new Error(t("拖入的资产不是支持的图片"));
   return file;
 }
@@ -88,6 +145,14 @@ export async function imageFileFromTransfer(dataTransfer, { viewPath = "/view" }
     .find(looksLikeImageFile);
   const localFile = directFile || itemFile;
   if (localFile) return localFile;
+
+  const libraryCard = libraryCardFromTransfer(dataTransfer);
+  if (libraryCard) {
+    if (!libraryCard.hasImage || !libraryCard.imageUrl) return null;
+    const cardUri = new URL(libraryCard.imageUrl, location.href);
+    if (cardUri.origin !== location.origin) return null;
+    return fetchImageFile(cardUri, libraryCard.name || "card");
+  }
 
   const asset = parseComfyAssetInfo(dataTransfer?.getData?.(COMFY_ASSET_INFO_MIME));
   const uriText = dataTransfer?.getData?.("text/uri-list") || "";

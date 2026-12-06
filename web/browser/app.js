@@ -5,6 +5,8 @@ import {
   createNaiCharactersEditor,
 } from "./nai_characters.js";
 import {
+  PM4A_LIBRARY_CARD_MIME,
+  hasLibraryCardTransfer,
   hasSupportedImageTransfer,
   imageFileFromTransfer,
   looksLikeImageFile,
@@ -220,6 +222,7 @@ function snapshotChrome() {
     browserMode: state.browserMode,
     sortMode: state.sortMode,
     sendMode: state.sendMode,
+    dragMode: state.dragMode,
     expanded: [...state.expanded],
   };
 }
@@ -233,6 +236,7 @@ function applyChromeToState(chrome) {
   state.browserMode = normalizeBrowserMode(next.browserMode);
   state.sortMode = next.sortMode;
   state.sendMode = next.sendMode;
+  state.dragMode = next.dragMode;
   state.expanded = new Set(next.expanded);
 }
 
@@ -253,6 +257,7 @@ function applyChromeToUi() {
   applyViewMode(true);
   applyBrowserMode();
   updateSendModeButton();
+  updateDragModeButton();
   $("sort-select").value = state.sortMode;
   updateRecursiveButton();
 }
@@ -349,6 +354,7 @@ const state = {
   favoritesOnly: false,
   sortMode: "path:asc",
   sendMode: "append",
+  dragMode: "image",
   limit: 100,
   offset: 0,
   total: 0,
@@ -2137,6 +2143,7 @@ function setBatchMode(enabled) {
   if (!state.batchMode) state.batchSelection.clear();
   document.body.classList.toggle("batch-mode", state.batchMode);
   updateBatchModeButton();
+  syncPromptItemDraggability();
   updateSelectedRow();
 }
 
@@ -2474,6 +2481,67 @@ function toggleSendMode() {
   persistChrome();
   updateSendModeButton();
   toast(state.sendMode === "replace" ? t("发送模式：全部替换") : t("发送模式：追加到末尾"));
+}
+
+function syncPromptItemDraggability() {
+  const cardDragEnabled = state.dragMode === "card" && !state.batchMode;
+  $("prompt-list")?.classList.toggle("card-drag-mode", cardDragEnabled);
+  document.querySelectorAll("#prompt-list .prompt-item").forEach((item) => {
+    item.draggable = cardDragEnabled;
+  });
+}
+
+function updateDragModeButton() {
+  const cardMode = state.dragMode === "card";
+  const button = $("btn-drag-mode");
+  if (!button) return;
+  button.dataset.mode = state.dragMode;
+  button.setAttribute("aria-pressed", String(cardMode));
+  button.title = cardMode
+    ? t("拖拽模式：使用卡片内容（支持直接拖卡片）；点击切换为读取图片元数据")
+    : t("拖拽模式：读取图片元数据；点击切换为使用卡片内容（支持直接拖卡片）");
+  button.setAttribute("aria-label", button.title);
+  const label = $("drag-mode-label");
+  if (label) label.textContent = cardMode ? t("卡片内容") : t("图片数据");
+  syncPromptItemDraggability();
+}
+
+function toggleDragMode() {
+  state.dragMode = state.dragMode === "card" ? "image" : "card";
+  persistChrome();
+  updateDragModeButton();
+  toast(state.dragMode === "card" ? t("拖拽模式：使用卡片内容") : t("拖拽模式：读取图片元数据"));
+}
+
+function populateCardDragTransfer(event, item) {
+  const transfer = event?.dataTransfer;
+  if (!transfer || !item?.key) return;
+  const hasImage = Boolean(item.has_image);
+  const imagePath = hasImage ? previewImageUrl(item.key) : "";
+  const payload = {
+    version: 1,
+    key: item.key,
+    name: item.name || item.key,
+    format: item.format === "txt_wildcard" ? "txt_wildcard" : "json_card",
+    drag_mode: state.dragMode,
+    browser_mode: state.browserMode,
+    has_image: hasImage,
+    image_url: imagePath,
+    entry_url: `/pm4a/api/entry?${keyQuery(item.key)}`,
+  };
+  try {
+    transfer.effectAllowed = "copy";
+    transfer.setData(PM4A_LIBRARY_CARD_MIME, JSON.stringify(payload));
+    if (hasImage && imagePath) {
+      const absoluteImageUrl = new URL(imagePath, location.href).href;
+      transfer.setData("text/uri-list", absoluteImageUrl);
+      transfer.setData("text/plain", absoluteImageUrl);
+    } else {
+      transfer.setData("text/plain", item.name || item.key);
+    }
+  } catch (_) {
+    // Ignore restricted drag dataTransfer environments.
+  }
 }
 
 function hasDirtyDetailEdits() {
@@ -3480,6 +3548,7 @@ function preparePromptItem(element, item, className) {
   element.className = `${className} prompt-item${selected ? " selected" : ""}${batchSelected ? " batch-selected" : ""}`;
   element.classList.toggle("txt-wildcard", item.format === "txt_wildcard");
   element.tabIndex = 0;
+  element.draggable = state.dragMode === "card" && !state.batchMode;
   element.dataset.key = item.key;
   element.title = `${item.name}\n${item.display_path || item.key}`;
   element.setAttribute("aria-label", t("{name}，查看详情", { name: item.name }));
@@ -4766,7 +4835,10 @@ function bindDropZone(panel, { matches, enabled = () => true, onDrop }) {
   document.addEventListener("dragend", clearDragState);
 }
 
-const isImageDrag = (event) => hasSupportedImageTransfer(event.dataTransfer);
+const isImageDrag = (event) => (
+  !hasLibraryCardTransfer(event.dataTransfer)
+  && hasSupportedImageTransfer(event.dataTransfer)
+);
 
 function setupImageDropZone() {
   bindDropZone($("detail-image"), {
@@ -5972,6 +6044,25 @@ function setupEventHandlers() {
   $("btn-view-cards").addEventListener("click", () => setViewMode("cards"));
   $("btn-send-mode").addEventListener("click", toggleSendMode);
   $("detail-send-mode").addEventListener("click", toggleSendMode);
+  $("btn-drag-mode").addEventListener("click", toggleDragMode);
+  $("prompt-list").addEventListener("dragstart", (event) => {
+    if (state.batchMode) {
+      event.preventDefault();
+      return;
+    }
+    if (event.target?.closest?.("input, textarea, select")) return;
+    const promptItem = event.target?.closest?.(".prompt-item");
+    if (!promptItem) return;
+    const draggedImg = event.target?.closest?.("img");
+    if (state.dragMode !== "card" && !draggedImg) return;
+    const item = state.items.find((candidate) => candidate.key === promptItem.dataset.key);
+    if (!item) return;
+    populateCardDragTransfer(event, item);
+  });
+  $("detail-image-element").addEventListener("dragstart", (event) => {
+    if (!state.selected?.key) return;
+    populateCardDragTransfer(event, state.selected);
+  });
   $("sort-select").addEventListener("change", () => {
     const mode = $("sort-select").value;
     if (!SORT_MODES.has(mode) || mode === state.sortMode) return;
@@ -6384,6 +6475,7 @@ async function init() {
   applyViewMode(false);
   applyBrowserMode();
   updateSendModeButton();
+  updateDragModeButton();
   $("sort-select").value = state.sortMode;
   await loadLibraryFavorites();
   updateFavoriteFilterButton();

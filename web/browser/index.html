@@ -134,6 +134,13 @@
             </svg>
             <span id="send-mode-label" data-i18n="追加">追加</span>
           </button>
+          <button type="button" id="btn-drag-mode" class="send-mode-button drag-mode-button" data-mode="image" title="拖拽模式：读取图片元数据；点击切换为使用卡片内容（支持直接拖卡片）" aria-label="拖拽模式：读取图片元数据；点击切换为使用卡片内容（支持直接拖卡片）" data-i18n-title="拖拽模式：读取图片元数据；点击切换为使用卡片内容（支持直接拖卡片）" data-i18n-aria-label="拖拽模式：读取图片元数据；点击切换为使用卡片内容（支持直接拖卡片）" aria-pressed="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <g class="drag-mode-image-icon"><rect x="3.5" y="4.5" width="17" height="15" rx="2" /><circle cx="9" cy="9.5" r="1.5" /><path d="m4.5 17 4.8-4.8 3.2 3.2 2.4-2.4 4.6 4" /></g>
+              <g class="drag-mode-card-icon"><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 9h8M8 13h8M8 17h5" /></g>
+            </svg>
+            <span id="drag-mode-label" data-i18n="图片数据">图片数据</span>
+          </button>
           <div class="view-switch" role="group" aria-label="提示词显示方式" data-i18n-aria-label="提示词显示方式">
             <button type="button" id="btn-view-list" class="view-button active" title="列表视图" aria-label="切换到列表视图" data-i18n-title="列表视图" data-i18n-aria-label="切换到列表视图" aria-pressed="true">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 6h12M8 12h12M8 18h12" /><circle cx="4" cy="6" r="1" /><circle cx="4" cy="12" r="1" /><circle cx="4" cy="18" r="1" /></svg>

@@ -18,6 +18,7 @@ import {
   bindOfficialImageDrop,
   fetchImageFile,
   imageFileFromTransfer,
+  libraryCardFromTransfer,
   looksLikeImageFile,
 } from "/pm4a/static/image_drop.js";
 import { appendNaiCharacterLines } from "/pm4a/static/nai_settings.js";
@@ -34,6 +35,7 @@ import {
   modelTargetNodes,
   modelTargetSpec,
   readImagePromptSnapshot,
+  readLibraryCardSnapshot,
   sendTrackFromPayload,
   withGraphChangeTransaction,
 } from "./meta_apply_core.js";
@@ -59,7 +61,7 @@ const COPY_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8"
 const APPLY_ALL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="11" height="8" rx="1.5"/><path d="M7 2h10a1.5 1.5 0 0 1 1.5 1.5V10M10 18h10M16 14l4 4-4 4"/></svg>';
 const APPLY_PARAMETERS_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h9M3 12h7M3 18h9M8 4v4M6 10v4M9 16v4M14 12h6M17 9l3 3-3 3"/></svg>';
 const CHEVRON_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 10 4 4 4-4"/></svg>';
-const TRANSLATABLE_SOURCE_LABELS = new Set(["图片", "通用"]);
+const TRANSLATABLE_SOURCE_LABELS = new Set(["图片", "通用", "卡片"]);
 
 function flattenNovelAIForPromptDisplay(payload) {
   if (payload?.source_type !== "novelai" || !Array.isArray(payload.characters)) {
@@ -590,7 +592,7 @@ function setupDisplayNode(node) {
       return null;
     }
   };
-  const syncImagePreview = (source, fileName = "", promptJson = "") => {
+  const syncImagePreview = (source, fileName = "", promptJson = "", payload = null) => {
     if (source !== "image") {
       clearImagePreview(true);
       return;
@@ -616,6 +618,10 @@ function setupDisplayNode(node) {
       return;
     }
     if (showStoredImagePreview(storedReference)) return;
+    if (payload?.card_has_image === false) {
+      clearImagePreview(true);
+      return;
+    }
     clearImagePreview(false);
     preview.hidden = false;
     splitter.hidden = false;
@@ -1190,8 +1196,8 @@ function setupDisplayNode(node) {
   const render = (raw, source = "scheduler", fileName = "") => {
     list.innerHTML = "";
     setStatus("");
-    syncImagePreview(source, fileName, raw);
     const payload = flattenNovelAIForPromptDisplay(parsePromptDocument(raw));
+    syncImagePreview(source, fileName, raw, payload);
     node.__pm4aPromptDisplayPayload = payload;
     node.__pm4aPromptDisplaySource = source;
     liveButton.hidden = source !== "image";
@@ -1315,7 +1321,9 @@ function setupDisplayNode(node) {
       lastJson: node.properties?.[LAST_JSON_PROPERTY] || "",
       importedImage: node.properties?.[IMPORTED_IMAGE_PROPERTY],
     });
-    render(restored.raw, restored.source, restored.fileName);
+    const restoredFileName = restored.fileName
+      || (restored.source === "image" ? String(node.properties?.[IMPORTED_FILE_PROPERTY] || "") : "");
+    render(restored.raw, restored.source, restoredFileName);
     node.setDirtyCanvas?.(true, true);
     return restored;
   };
@@ -1386,8 +1394,46 @@ function setupDisplayNode(node) {
     }
   };
 
+  const importLibraryCard = async (card) => {
+    try {
+      const snapshot = await readLibraryCardSnapshot(card);
+      let imageReference = null;
+      if (snapshot.file) {
+        try {
+          imageReference = await uploadInputImage(
+            snapshot.file,
+            (url, init) => api.fetchApi(url, init),
+          );
+        } catch (_) {
+          imageReference = null;
+        }
+      }
+      const raw = snapshot.promptJson;
+      const fileName = snapshot.entry?.name || card.name || imageReferenceLabel(imageReference);
+      if (snapshot.file) rememberPreviewFile(fileName, raw, snapshot.file, snapshot.metadata);
+      withGraphChangeTransaction(node, () => {
+        setWidgetValue(node, getImportedWidget(), raw);
+        node.__pm4aPromptDisplaySetJson(raw, {
+          source: "image",
+          fileName,
+          imageReference,
+        });
+      });
+      setStatus(t("已读取卡片内容"));
+      return true;
+    } catch (error) {
+      setStatus(String(error.message || error));
+      return false;
+    }
+  };
+
   const importTransfer = async (dataTransfer) => {
     try {
+      const libraryCard = libraryCardFromTransfer(dataTransfer);
+      if (libraryCard?.dragMode === "card") {
+        await importLibraryCard(libraryCard);
+        return true;
+      }
       const file = await imageFileFromTransfer(dataTransfer, { viewPath: viewPath() });
       if (!file) return false;
       await importImage(file);

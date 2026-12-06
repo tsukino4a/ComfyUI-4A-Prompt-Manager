@@ -791,15 +791,26 @@ body.sidebar-hidden .sidebar-rail {
   color: var(--text);
 }
 
-.send-mode-button[data-mode="replace"] {
+.send-mode-button[data-mode="replace"],
+.drag-mode-button[data-mode="card"] {
   border-color: rgba(47, 156, 255, 0.52);
   background: rgba(47, 156, 255, 0.11);
   color: #b8ddff;
 }
 
 .send-mode-button[data-mode="append"] .send-mode-replace-icon,
-.send-mode-button[data-mode="replace"] .send-mode-append-icon {
+.send-mode-button[data-mode="replace"] .send-mode-append-icon,
+.drag-mode-button[data-mode="image"] .drag-mode-card-icon,
+.drag-mode-button[data-mode="card"] .drag-mode-image-icon {
   display: none;
+}
+
+.prompt-list.card-drag-mode .prompt-item[draggable="true"] {
+  cursor: grab;
+}
+
+.prompt-list.card-drag-mode .prompt-item[draggable="true"]:active {
+  cursor: grabbing;
 }
 
 .send-target-select {

@@ -799,6 +799,18 @@ export const EN_MESSAGES = Object.freeze({
   "LoRA 匹配服务返回 {status}": "The LoRA matching service returned {status}",
   "浏览器拒绝了复制操作": "The browser rejected the copy operation",
   "转换服务返回 {status}": "The conversion service returned {status}",
+  "图片数据": "Image meta",
+  "卡片内容": "Card data",
+  "拖拽模式：读取图片元数据；点击切换为使用卡片内容（支持直接拖卡片）": "Drag mode: read image metadata; click to use card content (supports dragging cards directly)",
+  "拖拽模式：使用卡片内容（支持直接拖卡片）；点击切换为读取图片元数据": "Drag mode: use card content (supports dragging cards directly); click to read image metadata",
+  "拖拽模式：使用卡片内容": "Drag mode: use card content",
+  "拖拽模式：读取图片元数据": "Drag mode: read image metadata",
+  "卡片": "Card",
+  "卡片数据读取失败：{status}": "Failed to load card data: {status}",
+  "卡片中没有可应用的内容": "This card has no usable content",
+  "正在读取并应用卡片内容…": "Reading and applying card content…",
+  "已读取卡片内容": "Loaded card content",
+  "无示例图 · {name}": "No preview · {name}",
 });
 let activeLocale = DEFAULT_LOCALE;
 
