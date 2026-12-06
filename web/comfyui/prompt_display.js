@@ -159,7 +159,7 @@ function injectStyles() {
     .pm4a-display-splitter[hidden] { display:none; }
     .pm4a-display-splitter::before { content:""; position:absolute; top:0; bottom:0; left:6px; width:1px; border-radius:2px; background:#4b5056; transition:width .12s ease,left .12s ease,background .12s ease,box-shadow .12s ease; }
     .pm4a-display-splitter:hover::before, .pm4a-display-splitter.active::before { left:5px; width:3px; background:#159eff; box-shadow:0 0 5px rgba(21,158,255,.55); }
-    .pm4a-display-list { flex:1 1 auto; min-width:240px; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:7px; padding-right:3px; scrollbar-width:thin; }
+    .pm4a-display-list { flex:1 1 auto; min-width:240px; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:7px; padding-right:3px; scrollbar-width:thin; scrollbar-gutter:stable; }
     .pm4a-display-empty { padding:18px 12px; border:1px dashed #4b4f55; border-radius:6px; color:#9298a0; text-align:center; }
     .pm4a-display-card { flex:0 0 auto; overflow:hidden; border:1px solid #464a50; border-radius:6px; background:#292c30; }
     .pm4a-display-card.negative { border-color:#59464b; background:#2b2729; }
@@ -200,7 +200,7 @@ function injectStyles() {
     .pm4a-display-model-name { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#e2e6e9; user-select:text; }
     .pm4a-display-card-body { padding:6px; border-top:1px solid #42464b; }
     .pm4a-display-card.negative .pm4a-display-card-body { border-top-color:#4e3d42; }
-    .pm4a-display-text { width:100%; height:46px; min-height:46px; max-height:none; padding:5px 7px; resize:none; overflow:hidden; border:1px solid #4b4f55; border-radius:4px; color:#eceeef; background:#151719; font:12px/1.4 system-ui,sans-serif; user-select:text; cursor:text; }
+    .pm4a-display-text { display:block; width:100%; height:auto; min-height:46px; max-height:none; field-sizing:content; padding:5px 7px; resize:none; overflow:hidden; overflow-wrap:anywhere; border:1px solid #4b4f55; border-radius:4px; color:#eceeef; background:#151719; font:12px/1.4 system-ui,sans-serif; user-select:text; cursor:text; }
     .pm4a-display-text::placeholder { color:#777d84; }
     .pm4a-raw-meta-overlay { position:fixed; inset:0; z-index:100000; padding:24px; display:grid; place-items:center; background:rgba(7,9,11,.74); backdrop-filter:blur(2px); }
     .pm4a-raw-meta-dialog { width:min(920px,calc(100vw - 48px)); height:min(760px,calc(100vh - 48px)); min-width:320px; min-height:240px; overflow:hidden; display:flex; flex-direction:column; border:1px solid #596069; border-radius:8px; color:#e7e9eb; background:#202327; box-shadow:0 18px 55px rgba(0,0,0,.55); font:12px/1.5 system-ui,sans-serif; }
@@ -428,11 +428,36 @@ function setupDisplayNode(node) {
   };
 
   let textResizeFrame = 0;
+  const supportsFieldSizing = () => (
+    typeof CSS !== "undefined" && Boolean(CSS.supports?.("field-sizing", "content"))
+  );
+  const measureTextareaHeight = (text) => {
+    const prevMinHeight = text.style.minHeight;
+    text.style.minHeight = "0px";
+    text.style.height = "0px";
+    const measured = Number(text.scrollHeight);
+    text.style.minHeight = prevMinHeight;
+    return Math.max(46, Number.isFinite(measured) ? Math.ceil(measured) + 4 : 46);
+  };
   const resizeDisplayTexts = () => {
     textResizeFrame = 0;
-    for (const text of list.querySelectorAll(".pm4a-display-text")) {
-      text.style.height = "0px";
-      text.style.height = `${Math.max(46, Math.ceil(text.scrollHeight) + 2)}px`;
+    const items = Array.from(list.querySelectorAll(".pm4a-display-text"));
+    if (!items.length) return;
+    if (supportsFieldSizing()) {
+      for (const text of items) text.style.height = "";
+      for (const text of items) {
+        if (Number(text.scrollHeight) > Number(text.clientHeight) + 1) {
+          text.style.height = `${measureTextareaHeight(text)}px`;
+        }
+      }
+      return;
+    }
+    for (let pass = 0; pass < 2; pass += 1) {
+      const widthBefore = Number(list.clientWidth);
+      for (const text of items) {
+        text.style.height = `${measureTextareaHeight(text)}px`;
+      }
+      if (Number(list.clientWidth) === widthBefore) break;
     }
   };
   const scheduleTextResize = () => {
@@ -1064,6 +1089,7 @@ function setupDisplayNode(node) {
       collapse.title = expanded ? t("收起 LoRA Hash") : t("展开 LoRA Hash");
       collapse.setAttribute("aria-label", collapse.title);
       collapse.setAttribute("aria-expanded", String(expanded));
+      scheduleTextResize();
       node.setDirtyCanvas?.(false, true);
     };
     for (const entry of hashes) {
