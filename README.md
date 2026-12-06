@@ -9,7 +9,13 @@ Update #1 (Bilibili): https://www.bilibili.com/video/BV1Ccg86nErh
 
 Folder-backed prompt library and scheduler for ComfyUI: browse/edit wildcards and JSON cards (LoRAs + sparse generation settings), assemble multi-track prompts, auto-apply settings on Wildcard batch runs, reuse image metadata, and save generations with portable parameters.
 
-**Current release: 1.5.2**
+**Current release: 1.6.0**
+
+- Adds a Browser toolbar drag-mode toggle (defaults to **Image meta**, switchable to **Card data**, saved per workflow): in **Card data** mode, dragging library items—including cards without preview images and list rows—into Meta Loader or Meta Apply uses the card's saved prompts, LoRAs, models, and parameters while skipping empty fields; images dragged from outside still read embedded image metadata
+- Fixes library preview image URLs without a file extension being rejected when dropped onto metadata nodes
+- Fixes the last line of Meta Loader textareas being clipped when the vertical scrollbar appears
+
+**1.5.2**
 
 - The Browser node temporarily hides card previews while the canvas zooms or the node is being resized, and restores them as soon as the gesture stops, so zooming and resizing stay smooth
 
@@ -96,7 +102,7 @@ NAI generation nodes have moved to the standalone [ComfyUI-4A-NovelAI](https://g
 
 ### Metadata reuse (Meta Loader & Meta Apply)
 
-Read prompts and params from common image formats. Drop images from the Browser UI, outside the app, or ComfyUI assets; one click to reuse embedded prompts, sampler settings, and LoRA stacks (LoRA apply needs [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager)). Meta Apply has separate toggles for model, LoRA, inference parameters, and prompt. Applying parameters also syncs Bypass Switch from whether double-sample fields are present. Metadata is recognized in the order 4APM → NovelAI → A1111 → ComfyUI native, so images saved only by the official save nodes still yield prompts, parameters, models, and LoRAs from ComfyUI's executed graph.
+Read prompts and params from common image formats. Drop images from the Browser UI, outside the app, or ComfyUI assets; when Browser is switched to **Card data** drag mode, you can also drag library cards directly (including cards without preview images and list rows) to inspect or apply the saved card fields. One click to reuse prompts, sampler settings, and LoRA stacks (LoRA apply needs [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager)). Meta Apply has separate toggles for model, LoRA, inference parameters, and prompt. Applying parameters also syncs Bypass Switch from whether double-sample fields are present. Image metadata is recognized in the order 4APM → NovelAI → A1111 → ComfyUI native, so images saved only by the official save nodes still yield prompts, parameters, models, and LoRAs from ComfyUI's executed graph.
 
 ![Meta Apply](docs/images/meta_apply.png)
 

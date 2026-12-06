@@ -9,7 +9,13 @@
 
 面向 ComfyUI 的文件夹提示词库与调度器：浏览/编辑 Wildcard 与 JSON 卡片（LoRA + 稀疏生成设置）、多轨拼装提示词、Wildcard 批量时自动套用设置、从图片元数据回填，并保存带便携参数的生成结果。
 
-**当前版本：1.5.2**
+**当前版本：1.6.0**
+
+- Browser 工具栏新增拖拽模式开关（默认「图片数据」，可切换为「卡片内容」，按工作流记忆）：切到「卡片内容」时，从库内拖出卡片（含无示例图的卡片和列表项）到元数据加载器或元数据一键应用会直接使用卡片内保存的提示词、LoRA、模型与参数，空字段自动跳过；从外部拖入的图片仍读取图片内嵌元数据
+- 修复库内无后缀预览图 URL 拖入节点时被识别为无效图片的问题
+- 修复元数据加载器文本框在纵向滚动条出现时最后一行被裁切的问题
+
+**1.5.2**
 
 - Browser 节点在画布缩放或拖动调整节点大小时暂时隐藏卡片预览图，操作停止后立即恢复，减少缩放和调整大小时的卡顿
 
@@ -96,7 +102,7 @@ NAI 生成节点已迁移到独立的 [ComfyUI-4A-NovelAI](https://github.com/ts
 
 ### 元数据复用（Meta Loader / Meta Apply）
 
-兼容常见图片格式。可从前端节点、系统外部或 ComfyUI 资产任意拖入图片；一键复用嵌入的提示词、推理参数与 LoRA（LoRA 回填需安装 [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager)）。Meta Apply 可分别开关：模型、LoRA、推理参数、提示词；套用推理参数时也会按有无双采样字段同步 Bypass Switch。元数据按 4APM → NovelAI → A1111 → ComfyUI 原生格式的顺序识别；只用官方保存节点生成的图片，也能从 ComfyUI 自带的执行图里读出提示词、参数、模型和 LoRA。
+兼容常见图片格式。可从前端节点、系统外部或 ComfyUI 资产任意拖入图片；在 Browser 工具栏切到「卡片内容」模式后，也可直接把库内卡片（含无示例图的卡片与列表项）拖入节点以读取或应用卡片本身保存的数据。一键复用提示词、推理参数与 LoRA（LoRA 回填需安装 [Lora Manager](https://github.com/willmiao/ComfyUI-Lora-Manager)）。Meta Apply 可分别开关：模型、LoRA、推理参数、提示词；套用推理参数时也会按有无双采样字段同步 Bypass Switch。图片元数据按 4APM → NovelAI → A1111 → ComfyUI 原生格式的顺序识别；只用官方保存节点生成的图片，也能从 ComfyUI 自带的执行图里读出提示词、参数、模型和 LoRA。
 
 ![Meta Apply](docs/images/meta_apply.png)
 
